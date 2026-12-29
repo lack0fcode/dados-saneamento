@@ -7,6 +7,7 @@ import pytest
 
 from saneamento.config import Settings
 from saneamento.pipeline import _aplicar_schema, executar_carga
+from tests.helpers import falha_injetada_rejeitados
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 KPI_SQL_DIR = PROJECT_ROOT / "sql" / "kpis"
@@ -216,6 +217,7 @@ def _popular_cenario_controlado(settings: Settings) -> None:
         # Centro: 3 reclamações (2 em ativos, 1 em inativo) + 1 solicitação + 1 informação
         # Sul: 1 reclamação (em imóvel inativo; bairro sem ativos -> taxa NULL)
         # Norte: 0 reclamações
+        # CHM-7 em 2026-01-13 (sem linha em fato_chuva) testa preservação via FULL OUTER JOIN
         chamados = [
             ("CHM-1", imv_sk["IMV-A"], date(2026, 1, 10), 20260110, "reclamação"),
             ("CHM-2", imv_sk["IMV-B"], date(2026, 1, 10), 20260110, "reclamação"),
@@ -223,6 +225,7 @@ def _popular_cenario_controlado(settings: Settings) -> None:
             ("CHM-4", imv_sk["IMV-A"], date(2026, 1, 10), 20260110, "solicitação"),
             ("CHM-5", imv_sk["IMV-D"], date(2026, 1, 12), 20260112, "informação"),
             ("CHM-6", imv_sk["IMV-E"], date(2026, 1, 10), 20260110, "reclamação"),
+            ("CHM-7", imv_sk["IMV-A"], date(2026, 1, 13), 20260113, "reclamação"),
         ]
         with conn.cursor() as cur:
             cur.executemany(
@@ -390,7 +393,7 @@ def test_kpi_queries_match_expected_values_on_controlled_data(db_settings: Setti
             "reclamacoes_por_mil_imoveis",
         ]
         assert rows == [
-            ("Centro", 3, 2, 3, Decimal("1500.00")),
+            ("Centro", 4, 2, 3, Decimal("2000.00")),
             ("Norte", 0, 1, 1, Decimal("0.00")),
             ("Sul", 1, 0, 1, None),
         ]
@@ -459,6 +462,15 @@ def test_kpi_queries_match_expected_values_on_controlled_data(db_settings: Setti
                 "reclamação",
                 0,
             ),
+            (
+                date(2026, 1, 13),
+                "2026-01",
+                None,
+                None,
+                None,
+                "reclamação",
+                1,
+            ),
         ]
 
         # História 5 filtrada por 'solicitação'
@@ -475,7 +487,7 @@ def test_kpi_queries_match_expected_values_on_controlled_data(db_settings: Setti
             "09_chamados_vs_chuva.sql",
             {"saneamento.tipo_chamado": "todos"},
         )
-        assert [int(str(r[6])) for r in rows_todos] == [4, 1, 1]
+        assert [int(str(r[6])) for r in rows_todos] == [4, 1, 1, 1]
 
         # História 6: Rejeitados da última carga com sucesso (ignora carga 1 e carga 3 falha)
         cols, rows = _executar_kpi_sql(conn, "10_rejeitados_ultima_carga_sucesso.sql")
@@ -528,33 +540,11 @@ def test_all_kpi_queries_execute_and_reconcile_on_generated_load(db_settings: Se
 
     # Força uma segunda carga com falha para garantir que as consultas de qualidade
     # continuam refletindo a última carga com sucesso enquanto o histórico mostra a falha.
-    with psycopg.connect(db_settings.dsn) as admin_conn:
-        admin_conn.execute(
-            """
-            CREATE OR REPLACE FUNCTION quality.falhar_kpi_teste()
-            RETURNS trigger AS $$
-            BEGIN
-                IF NEW.fonte = 'chuva' THEN
-                    RAISE EXCEPTION 'falha simulada kpi';
-                END IF;
-                RETURN NEW;
-            END;
-            $$ LANGUAGE plpgsql;
-            CREATE TRIGGER trg_falhar_kpi_teste
-            BEFORE INSERT ON quality.rejeitados
-            FOR EACH ROW EXECUTE FUNCTION quality.falhar_kpi_teste();
-            """
-        )
-        admin_conn.commit()
-
-    try:
-        with pytest.raises(psycopg.errors.RaiseException, match="falha simulada kpi"):
-            executar_carga(db_settings, data_carga=LOAD_DATE, seed=42)
-    finally:
-        with psycopg.connect(db_settings.dsn) as admin_conn:
-            admin_conn.execute("DROP TRIGGER IF EXISTS trg_falhar_kpi_teste ON quality.rejeitados")
-            admin_conn.execute("DROP FUNCTION IF EXISTS quality.falhar_kpi_teste()")
-            admin_conn.commit()
+    with (
+        falha_injetada_rejeitados(db_settings, "chuva", "falha simulada kpi"),
+        pytest.raises(psycopg.errors.RaiseException, match="falha simulada kpi"),
+    ):
+        executar_carga(db_settings, data_carga=LOAD_DATE, seed=42)
 
     with psycopg.connect(db_settings.pbi_reader_dsn) as conn:
         for arquivo in CONSULTAS_KPI:

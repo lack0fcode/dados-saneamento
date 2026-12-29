@@ -17,19 +17,28 @@ chamados_por_dia AS (
     WHERE p.tipo_filtro = 'todos'
        OR c.tipo = p.tipo_filtro
     GROUP BY c.data_abertura_sk
+),
+serie_diaria AS (
+    SELECT
+        COALESCE(ch.data_sk, cpd.data_abertura_sk) AS data_sk,
+        ch.precipitacao_mm,
+        ch.chuva_mm,
+        ch.horas_precipitacao,
+        COALESCE(cpd.qtd_chamados, 0)::integer AS qtd_chamados
+    FROM dw.fato_chuva AS ch
+    FULL OUTER JOIN chamados_por_dia AS cpd
+        ON cpd.data_abertura_sk = ch.data_sk
 )
 SELECT
-    ch.data,
+    d.data,
     d.ano_mes,
-    ch.precipitacao_mm,
-    ch.chuva_mm,
-    ch.horas_precipitacao,
+    sd.precipitacao_mm,
+    sd.chuva_mm,
+    sd.horas_precipitacao,
     p.tipo_filtro,
-    COALESCE(cpd.qtd_chamados, 0)::integer AS qtd_chamados
-FROM dw.fato_chuva AS ch
+    sd.qtd_chamados
+FROM serie_diaria AS sd
 JOIN dw.dim_data AS d
-    ON d.data_sk = ch.data_sk
+    ON d.data_sk = sd.data_sk
 CROSS JOIN parametro AS p
-LEFT JOIN chamados_por_dia AS cpd
-    ON cpd.data_abertura_sk = ch.data_sk
-ORDER BY ch.data;
+ORDER BY d.data;

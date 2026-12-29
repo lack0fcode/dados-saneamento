@@ -9,6 +9,7 @@ import pytest
 from saneamento.config import Settings
 from saneamento.crypto import pseudonimizar_cpf
 from saneamento.pipeline import executar_carga
+from tests.helpers import falha_injetada_rejeitados
 
 LOAD_DATE = date(2026, 12, 29)
 
@@ -256,19 +257,24 @@ def test_dw_and_quality_never_expose_pii_in_schema_or_records(
                 f"Coluna proibida encontrada: {schema_name}.{table_name}.{col_name}"
             )
 
-        for table in TABELAS_DW:
-            rows = reader_conn.execute(f"SELECT * FROM dw.{table}").fetchall()
-            for row in rows:
-                texto = " ".join(str(val) for val in row if val is not None)
-                for sentinela in sentinelas:
-                    assert sentinela not in texto, f"PII encontrada em dw.{table}"
+        rej_ids = {
+            (str(fonte), str(reg_id))
+            for fonte, reg_id in reader_conn.execute(
+                "SELECT fonte, registro_identificador FROM quality.rejeitados"
+            ).fetchall()
+        }
+        assert ("imoveis", "IMV-PII-REJ") in rej_ids
+        assert ("chamados", "CHM-PII-REJ") in rej_ids
 
-        for table in TABELAS_QUALITY:
-            rows = reader_conn.execute(f"SELECT * FROM quality.{table}").fetchall()
-            for row in rows:
-                texto = " ".join(str(val) for val in row if val is not None)
-                for sentinela in sentinelas:
-                    assert sentinela not in texto, f"PII encontrada em quality.{table}"
+        for schema_name, tables in (("dw", TABELAS_DW), ("quality", TABELAS_QUALITY)):
+            for table in tables:
+                rows = reader_conn.execute(f"SELECT * FROM {schema_name}.{table}").fetchall()
+                for row in rows:
+                    texto = " ".join(str(val) for val in row if val is not None)
+                    for sentinela in sentinelas:
+                        assert sentinela not in texto, (
+                            f"PII encontrada em {schema_name}.{table}"
+                        )
 
     with psycopg.connect(db_settings.dsn) as admin_conn:
         imv_hmacs = {
@@ -315,35 +321,11 @@ def test_mid_load_failure_rolls_back_all_dw_and_rejeitados_and_preserves_failure
     with psycopg.connect(db_settings.pbi_reader_dsn) as reader_conn:
         snapshot_before = _capturar_snapshot(reader_conn)
 
-    with psycopg.connect(db_settings.dsn) as admin_conn:
-        admin_conn.execute(
-            """
-            CREATE OR REPLACE FUNCTION quality.falhar_mid_load_teste()
-            RETURNS trigger AS $$
-            BEGIN
-                IF NEW.fonte = 'chuva' THEN
-                    RAISE EXCEPTION 'falha simulada no final da transacao';
-                END IF;
-                RETURN NEW;
-            END;
-            $$ LANGUAGE plpgsql;
-            CREATE TRIGGER trg_falhar_mid_load_teste
-            BEFORE INSERT ON quality.rejeitados
-            FOR EACH ROW EXECUTE FUNCTION quality.falhar_mid_load_teste();
-            """
-        )
-        admin_conn.commit()
-
-    try:
-        with pytest.raises(psycopg.errors.RaiseException, match="falha simulada"):
-            executar_carga(db_settings, data_carga=LOAD_DATE, seed=99)
-    finally:
-        with psycopg.connect(db_settings.dsn) as admin_conn:
-            admin_conn.execute(
-                "DROP TRIGGER IF EXISTS trg_falhar_mid_load_teste ON quality.rejeitados"
-            )
-            admin_conn.execute("DROP FUNCTION IF EXISTS quality.falhar_mid_load_teste()")
-            admin_conn.commit()
+    with (
+        falha_injetada_rejeitados(db_settings, "chuva", "falha simulada no final da transacao"),
+        pytest.raises(psycopg.errors.RaiseException, match="falha simulada"),
+    ):
+        executar_carga(db_settings, data_carga=LOAD_DATE, seed=99)
 
     with psycopg.connect(db_settings.pbi_reader_dsn) as reader_conn:
         snapshot_after = _capturar_snapshot(reader_conn)
