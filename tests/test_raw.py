@@ -261,27 +261,14 @@ def test_gravar_raw_xlsx_parquet_writes_hash_addressed_partition_and_reuses(
             24,
         ]
     )
+    # Linha contendo apenas strings vazias/espaços deve ser ignorada
+    ws.append(["", "   ", None, "", "", None, ""])
+    ws_srv = wb.create_sheet(title="servicos")
+    ws_srv.append(["servico_id", "nome", "prazo_horas"])
+    ws_srv.append(["SRV-001", "Vazamento", 24])
     wb.save(source)
 
-    expected_hash = hashlib.sha256(source.read_bytes()).hexdigest()
-    first = gravar_raw_xlsx_parquet(
-        "ordens_servico",
-        source,
-        "ordens_servico",
-        colunas,
-        raw_dir,
-        load_date,
-    )
-    expected_path = (
-        raw_dir / "ordens_servico" / "data_carga=2026-12-29" / f"{expected_hash}.parquet"
-    )
-    assert first.caminho == expected_path
-    assert first.hash_sha256 == expected_hash
-    assert first.fonte == "ordens_servico"
-    assert first.data_carga == load_date
-    assert expected_path.exists()
-
-    assert pq.read_table(expected_path).to_pylist() == [
+    expected_rows = [
         {
             "ordem_servico_id": "OS-000001",
             "codigo_texto": "00123",
@@ -293,8 +280,42 @@ def test_gravar_raw_xlsx_parquet_writes_hash_addressed_partition_and_reuses(
             "prazo_horas": "24",
         }
     ]
+    expected_payload = json.dumps(
+        {"sheet": "ordens_servico", "columns": colunas, "rows": expected_rows},
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    ).encode("utf-8")
+    expected_hash = hashlib.sha256(expected_payload).hexdigest()
+
+    first = gravar_raw_xlsx_parquet(
+        "ordens_servico",
+        source,
+        "ordens_servico",
+        colunas,
+        raw_dir,
+        load_date,
+    )
+    srv_first = gravar_raw_xlsx_parquet(
+        "servicos",
+        source,
+        "servicos",
+        ("servico_id", "nome", "prazo_horas"),
+        raw_dir,
+        load_date,
+    )
+    expected_path = (
+        raw_dir / "ordens_servico" / "data_carga=2026-12-29" / f"{expected_hash}.parquet"
+    )
+    assert first.caminho == expected_path
+    assert first.hash_sha256 == expected_hash
+    assert first.fonte == "ordens_servico"
+    assert first.data_carga == load_date
+    assert expected_path.exists()
+    assert pq.read_table(expected_path).to_pylist() == expected_rows
 
     stat_before = first.caminho.stat()
+    srv_stat_before = srv_first.caminho.stat()
     second = gravar_raw_xlsx_parquet(
         "ordens_servico",
         source,
@@ -308,7 +329,7 @@ def test_gravar_raw_xlsx_parquet_writes_hash_addressed_partition_and_reuses(
     assert stat_after.st_ino == stat_before.st_ino
     assert stat_after.st_mtime_ns == stat_before.st_mtime_ns
 
-    # Modificar o .xlsx no mesmo dia gera novo arquivo sem remover o anterior
+    # Modificar apenas a aba ordens_servico gera novo arquivo para ela sem duplicar servicos
     ws.append(
         [
             "OS-000002",
@@ -329,11 +350,23 @@ def test_gravar_raw_xlsx_parquet_writes_hash_addressed_partition_and_reuses(
         raw_dir,
         load_date,
     )
+    srv_second = gravar_raw_xlsx_parquet(
+        "servicos",
+        source,
+        "servicos",
+        ("servico_id", "nome", "prazo_horas"),
+        raw_dir,
+        load_date,
+    )
     partition = raw_dir / "ordens_servico" / "data_carga=2026-12-29"
+    srv_partition = raw_dir / "servicos" / "data_carga=2026-12-29"
     assert third.caminho != first.caminho
     assert first.caminho.exists()
     assert third.caminho.exists()
     assert len(list(partition.glob("*.parquet"))) == 2
+    assert srv_second.caminho == srv_first.caminho
+    assert srv_second.caminho.stat().st_ino == srv_stat_before.st_ino
+    assert len(list(srv_partition.glob("*.parquet"))) == 1
 
 
 def test_gravar_raw_xlsx_parquet_rejects_missing_sheet_or_empty_header(

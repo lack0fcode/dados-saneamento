@@ -171,11 +171,11 @@ def _valor_celula_para_texto(valor: object) -> str:
     return str(valor)
 
 
-def _xlsx_para_tabela_strings(
+def _extrair_registros_xlsx(
     source_xlsx: Path,
     sheet_name: str,
     colunas: tuple[str, ...],
-) -> pa.Table:
+) -> list[dict[str, str]]:
     wb = openpyxl.load_workbook(source_xlsx, read_only=True, data_only=True)
     try:
         if sheet_name not in wb.sheetnames:
@@ -196,7 +196,7 @@ def _xlsx_para_tabela_strings(
 
         registros: list[dict[str, str]] = []
         for row in rows_iter:
-            if not row or all(celula is None for celula in row):
+            if not row or all(celula is None or str(celula).strip() == "" for celula in row):
                 continue
             linha: dict[str, str] = {}
             for campo in colunas:
@@ -207,7 +207,7 @@ def _xlsx_para_tabela_strings(
     finally:
         wb.close()
 
-    return _registros_para_tabela_strings(colunas, registros)
+    return registros
 
 
 def gravar_raw_xlsx_parquet(
@@ -218,12 +218,23 @@ def gravar_raw_xlsx_parquet(
     raw_dir: Path,
     data_carga: date,
 ) -> RawArtifact:
-    """Grava uma aba de planilha Excel (.xlsx) na camada raw em Parquet endereçado por hash."""
-    hash_sha256 = _calcular_sha256(source_xlsx)
-    return _gravar_parquet_por_hash(
+    """Grava uma aba de planilha Excel (.xlsx) na camada raw em Parquet endereçado por hash.
+
+    O hash é calculado sobre o conteúdo extraído da aba (e não sobre o arquivo .xlsx
+    inteiro), para que alterações em outra aba não dupliquem Parquet de conteúdo igual.
+    """
+    registros = _extrair_registros_xlsx(source_xlsx, sheet_name, colunas)
+    payload_canonico = json.dumps(
+        {"sheet": sheet_name, "columns": colunas, "rows": registros},
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    ).encode("utf-8")
+    return gravar_raw_registros_parquet(
         fonte=fonte,
-        hash_sha256=hash_sha256,
-        table_factory=lambda: _xlsx_para_tabela_strings(source_xlsx, sheet_name, colunas),
+        colunas=colunas,
+        registros=registros,
+        payload_canonico=payload_canonico,
         raw_dir=raw_dir,
         data_carga=data_carga,
     )

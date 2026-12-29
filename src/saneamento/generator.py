@@ -5,7 +5,7 @@ import math
 import random
 import re
 import zipfile
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
 import openpyxl
@@ -931,22 +931,8 @@ def _montar_erros_ordens_servico(
         erros.append(linha)
 
     # 4 data_incoerente
-    dt_ab_ref = datetime(
-        (data_referencia - timedelta(days=5)).year,
-        (data_referencia - timedelta(days=5)).month,
-        (data_referencia - timedelta(days=5)).day,
-        10,
-        0,
-        0,
-    )
-    dt_ab_futura = datetime(
-        (data_referencia + timedelta(days=10)).year,
-        (data_referencia + timedelta(days=10)).month,
-        (data_referencia + timedelta(days=10)).day,
-        10,
-        0,
-        0,
-    )
+    dt_ab_ref = datetime.combine(data_referencia - timedelta(days=5), time(10, 0))
+    dt_ab_futura = datetime.combine(data_referencia + timedelta(days=10), time(10, 0))
     casos_data = [
         ("OS-ERR-DAT-001", "2026-02-30 10:00:00", "", "aberta"),
         (
@@ -985,13 +971,9 @@ def _montar_erros_ordens_servico(
     imovel_rejeitavel = imoveis_rejeitaveis[0] if imoveis_rejeitaveis else "IMV-99902"
     chamado_rejeitavel = chamados_rejeitaveis[0] if chamados_rejeitaveis else "CHM-999998"
     imovel_valido_base = validas[0]["imovel_id"]
-    dt_abertura_fk = datetime(
-        (data_referencia - timedelta(days=2)).year,
-        (data_referencia - timedelta(days=2)).month,
-        (data_referencia - timedelta(days=2)).day,
-        10,
-        0,
-        0,
+    dt_abertura_fk = datetime.combine(
+        data_referencia - timedelta(days=2),
+        time(10, 0),
     ).isoformat(sep=" ", timespec="seconds")
     casos_fk = [
         ("OS-ERR-FK-001", "IMV-99901", "SRV-001", ""),
