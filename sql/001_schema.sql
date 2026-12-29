@@ -23,6 +23,42 @@ EXCEPTION
 END;
 $$;
 
+CREATE OR REPLACE FUNCTION staging.parse_mes_referencia(valor TEXT)
+RETURNS DATE
+LANGUAGE plpgsql
+IMMUTABLE
+AS $$
+DECLARE
+    limpo TEXT := btrim(valor);
+BEGIN
+    IF limpo IS NULL OR limpo = '' THEN
+        RETURN NULL;
+    END IF;
+    IF limpo !~ '^\d{4}-\d{2}$' THEN
+        RETURN NULL;
+    END IF;
+    RETURN staging.parse_data_iso(limpo || '-01');
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION staging.parse_numeric(valor TEXT)
+RETURNS NUMERIC
+LANGUAGE plpgsql
+IMMUTABLE
+AS $$
+DECLARE
+    limpo TEXT := btrim(valor);
+BEGIN
+    IF limpo IS NULL OR limpo = '' THEN
+        RETURN NULL;
+    END IF;
+    RETURN limpo::numeric;
+EXCEPTION
+    WHEN others THEN
+        RETURN NULL;
+END;
+$$;
+
 CREATE TABLE IF NOT EXISTS staging.imoveis (
     linha_origem INTEGER NOT NULL,
     imovel_id TEXT,
@@ -34,6 +70,19 @@ CREATE TABLE IF NOT EXISTS staging.imoveis (
     status TEXT,
     data_cadastro TEXT,
     data_inativacao TEXT
+);
+
+CREATE TABLE IF NOT EXISTS staging.faturas (
+    linha_origem INTEGER NOT NULL,
+    fatura_id TEXT,
+    imovel_id TEXT,
+    mes_referencia TEXT,
+    data_emissao TEXT,
+    data_vencimento TEXT,
+    data_pagamento TEXT,
+    volume_faturado_m3 TEXT,
+    valor_fatura TEXT,
+    status_pagamento TEXT
 );
 
 CREATE TABLE IF NOT EXISTS dw.dim_data (
@@ -59,6 +108,69 @@ CREATE TABLE IF NOT EXISTS dw.dim_imovel (
     data_cadastro DATE NOT NULL,
     data_cadastro_sk INTEGER NOT NULL REFERENCES dw.dim_data(data_sk),
     data_inativacao DATE
+);
+
+CREATE OR REPLACE FUNCTION dw.garantir_dim_data(p_inicio DATE, p_fim DATE)
+RETURNS VOID
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    IF p_inicio IS NULL OR p_fim IS NULL OR p_inicio > p_fim THEN
+        RETURN;
+    END IF;
+
+    INSERT INTO dw.dim_data (
+        data_sk,
+        data,
+        ano,
+        mes,
+        nome_mes,
+        trimestre,
+        dia,
+        dia_semana,
+        nome_dia_semana,
+        ano_mes,
+        eh_fim_de_semana
+    )
+    SELECT
+        TO_CHAR(d, 'YYYYMMDD')::integer AS data_sk,
+        d::date AS data,
+        EXTRACT(YEAR FROM d)::smallint AS ano,
+        EXTRACT(MONTH FROM d)::smallint AS mes,
+        (ARRAY[
+            'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
+            'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'
+        ])[EXTRACT(MONTH FROM d)::integer] AS nome_mes,
+        EXTRACT(QUARTER FROM d)::smallint AS trimestre,
+        EXTRACT(DAY FROM d)::smallint AS dia,
+        EXTRACT(DOW FROM d)::smallint AS dia_semana,
+        (ARRAY[
+            'Domingo', 'Segunda-feira', 'Terça-feira', 'Quarta-feira',
+            'Quinta-feira', 'Sexta-feira', 'Sábado'
+        ])[EXTRACT(DOW FROM d)::integer + 1] AS nome_dia_semana,
+        TO_CHAR(d, 'YYYY-MM') AS ano_mes,
+        EXTRACT(DOW FROM d) IN (0, 6) AS eh_fim_de_semana
+    FROM generate_series(p_inicio, p_fim, INTERVAL '1 day') AS d
+    ON CONFLICT (data_sk) DO NOTHING;
+END;
+$$;
+
+CREATE TABLE IF NOT EXISTS dw.fato_fatura (
+    fatura_sk BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    fatura_id TEXT NOT NULL UNIQUE,
+    imovel_sk INTEGER NOT NULL REFERENCES dw.dim_imovel(imovel_sk),
+    mes_referencia DATE NOT NULL,
+    mes_referencia_sk INTEGER NOT NULL REFERENCES dw.dim_data(data_sk),
+    data_emissao DATE NOT NULL,
+    data_emissao_sk INTEGER NOT NULL REFERENCES dw.dim_data(data_sk),
+    data_vencimento DATE NOT NULL,
+    data_vencimento_sk INTEGER NOT NULL REFERENCES dw.dim_data(data_sk),
+    data_pagamento DATE,
+    data_pagamento_sk INTEGER REFERENCES dw.dim_data(data_sk),
+    volume_faturado_m3 NUMERIC(10, 2) NOT NULL CHECK (volume_faturado_m3 >= 0),
+    valor_fatura NUMERIC(12, 2) NOT NULL CHECK (valor_fatura >= 0),
+    status_pagamento TEXT NOT NULL CHECK (status_pagamento IN ('paga', 'em_aberto', 'vencida')),
+    CONSTRAINT uq_fato_fatura_imovel_mes UNIQUE (imovel_sk, mes_referencia)
 );
 
 CREATE TABLE IF NOT EXISTS quality.log_cargas (

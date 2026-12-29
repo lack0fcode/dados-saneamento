@@ -74,7 +74,33 @@ IMOVEIS_HEADERS: tuple[str, ...] = (
     "data_inativacao",
 )
 
+FATURAS_HEADERS: tuple[str, ...] = (
+    "fatura_id",
+    "imovel_id",
+    "mes_referencia",
+    "data_emissao",
+    "data_vencimento",
+    "data_pagamento",
+    "volume_faturado_m3",
+    "valor_fatura",
+    "status_pagamento",
+)
+
 NUM_IMOVEIS_VALIDOS = 800
+
+FAIXAS_VOLUME_M3: dict[str, tuple[float, float]] = {
+    "residencial": (8.0, 28.0),
+    "comercial": (20.0, 95.0),
+    "industrial": (80.0, 420.0),
+    "publico": (30.0, 150.0),
+}
+
+TARIFA_POR_M3: dict[str, float] = {
+    "residencial": 6.80,
+    "comercial": 9.50,
+    "industrial": 12.20,
+    "publico": 8.40,
+}
 
 
 def _gerar_cpf_ficticio(rng: random.Random) -> str:
@@ -192,6 +218,259 @@ def gerar_imoveis(output_path: Path, data_referencia: date, seed: int = 42) -> P
     output_path.parent.mkdir(parents=True, exist_ok=True)
     with output_path.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=IMOVEIS_HEADERS)
+        writer.writeheader()
+        writer.writerows(registros)
+
+    return output_path
+
+
+def _ultimos_12_meses(data_referencia: date) -> list[date]:
+    ano = data_referencia.year
+    mes = data_referencia.month
+    meses: list[date] = []
+    for _ in range(12):
+        meses.append(date(ano, mes, 1))
+        mes -= 1
+        if mes == 0:
+            mes = 12
+            ano -= 1
+    meses.reverse()
+    return meses
+
+
+def _parse_data_iso_ou_none(valor: str) -> date | None:
+    limpo = valor.strip()
+    if len(limpo) != 10:
+        return None
+    try:
+        return date.fromisoformat(limpo)
+    except ValueError:
+        return None
+
+
+def _classificar_imoveis_csv(
+    imoveis_csv: Path,
+    data_referencia: date,
+) -> tuple[list[tuple[str, str, date, date | None]], list[str]]:
+    imoveis_validos: list[tuple[str, str, date, date | None]] = []
+    imoveis_rejeitaveis: list[str] = []
+    ids_vistos: set[str] = set()
+
+    with imoveis_csv.open("r", encoding="utf-8", newline="") as handle:
+        for linha in csv.DictReader(handle):
+            imovel_id = (linha.get("imovel_id") or "").strip()
+            bairro = (linha.get("bairro") or "").strip()
+            categoria = (linha.get("categoria") or "").strip().lower()
+            status = (linha.get("status") or "").strip().lower()
+            dt_cad_txt = (linha.get("data_cadastro") or "").strip()
+            dt_inat_txt = (linha.get("data_inativacao") or "").strip()
+
+            dt_cad = _parse_data_iso_ou_none(dt_cad_txt)
+            dt_inat = _parse_data_iso_ou_none(dt_inat_txt) if dt_inat_txt else None
+
+            eh_valido = (
+                bool(imovel_id)
+                and bool(bairro)
+                and categoria in CATEGORIAS
+                and status in ("ativo", "inativo")
+                and dt_cad is not None
+                and dt_cad <= data_referencia
+                and (not dt_inat_txt or dt_inat is not None)
+                and (dt_inat is None or (dt_cad <= dt_inat <= data_referencia))
+                and not (status == "ativo" and dt_inat is not None)
+            )
+            if not eh_valido:
+                if imovel_id and imovel_id not in ids_vistos:
+                    imoveis_rejeitaveis.append(imovel_id)
+                continue
+            if imovel_id in ids_vistos:
+                continue
+            ids_vistos.add(imovel_id)
+            assert dt_cad is not None
+            imoveis_validos.append((imovel_id, categoria, dt_cad, dt_inat))
+
+    return imoveis_validos, imoveis_rejeitaveis
+
+
+def _montar_fatura_valida(
+    rng: random.Random,
+    fatura_id: str,
+    imovel_id: str,
+    categoria: str,
+    mes_ref: date,
+    data_referencia: date,
+) -> dict[str, str]:
+    data_emissao = mes_ref
+    data_vencimento = data_emissao + timedelta(days=15)
+
+    if data_vencimento > data_referencia:
+        status_pagamento = "em_aberto"
+        data_pagamento = ""
+    elif rng.random() < 0.88:
+        status_pagamento = "paga"
+        limite_pagamento = min(data_vencimento + timedelta(days=7), data_referencia)
+        dias_ate_pagamento = rng.randint(0, max(0, (limite_pagamento - data_emissao).days))
+        data_pagamento = (data_emissao + timedelta(days=dias_ate_pagamento)).isoformat()
+    else:
+        status_pagamento = "vencida"
+        data_pagamento = ""
+
+    vol_min, vol_max = FAIXAS_VOLUME_M3.get(categoria, (8.0, 28.0))
+    volume = round(rng.uniform(vol_min, vol_max), 2)
+    tarifa = TARIFA_POR_M3.get(categoria, 6.80)
+    valor = round(volume * tarifa + 22.50, 2)
+
+    return {
+        "fatura_id": fatura_id,
+        "imovel_id": imovel_id,
+        "mes_referencia": mes_ref.strftime("%Y-%m"),
+        "data_emissao": data_emissao.isoformat(),
+        "data_vencimento": data_vencimento.isoformat(),
+        "data_pagamento": data_pagamento,
+        "volume_faturado_m3": f"{volume:.2f}",
+        "valor_fatura": f"{valor:.2f}",
+        "status_pagamento": status_pagamento,
+    }
+
+
+def _montar_erros_faturas(
+    validas: list[dict[str, str]],
+    imoveis_rejeitaveis: list[str],
+    data_referencia: date,
+) -> list[dict[str, str]]:
+    if not validas:
+        return []
+
+    def _pegar_valida(idx: int) -> dict[str, str]:
+        return dict(validas[idx % len(validas)])
+
+    mes_base = date(data_referencia.year, data_referencia.month, 1)
+    erros: list[dict[str, str]] = []
+
+    # 3 duplicados: 2 cópias exatas + 1 novo fatura_id repetindo (imovel_id, mes_referencia)
+    erros.append(_pegar_valida(0))
+    erros.append(_pegar_valida(1))
+    dup_grao = _pegar_valida(2)
+    dup_grao["fatura_id"] = "FAT-ERR-DUP-001"
+    erros.append(dup_grao)
+
+    # 4 campo_obrigatorio
+    campos_obrigatorios = ("fatura_id", "imovel_id", "mes_referencia", "valor_fatura")
+    for offset, campo in enumerate(campos_obrigatorios, start=1):
+        linha = _pegar_valida(offset + 2)
+        linha["fatura_id"] = f"FAT-ERR-OBR-{offset:03d}"
+        linha[campo] = ""
+        erros.append(linha)
+
+    # 4 data_incoerente
+    dt_emissao_base = mes_base.isoformat()
+    dt_emissao_antes = (mes_base + timedelta(days=5)).isoformat()
+    dt_venc_antes = (mes_base + timedelta(days=2)).isoformat()
+    dt_pag_futura = (data_referencia + timedelta(days=10)).isoformat()
+    dt_venc_ok = (mes_base + timedelta(days=15)).isoformat()
+
+    casos_data = [
+        ("FAT-ERR-DAT-001", "2026-13", dt_emissao_base, dt_venc_ok, "", "em_aberto"),
+        ("FAT-ERR-DAT-002", mes_base.strftime("%Y-%m"), "2026-02-30", dt_venc_ok, "", "em_aberto"),
+        (
+            "FAT-ERR-DAT-003",
+            mes_base.strftime("%Y-%m"),
+            dt_emissao_antes,
+            dt_venc_antes,
+            "",
+            "em_aberto",
+        ),
+        (
+            "FAT-ERR-DAT-004",
+            mes_base.strftime("%Y-%m"),
+            dt_emissao_base,
+            dt_venc_ok,
+            dt_pag_futura,
+            "paga",
+        ),
+    ]
+    for idx, (fat_id, mes_ref, dt_emi, dt_venc, dt_pag, status_pag) in enumerate(casos_data):
+        linha = _pegar_valida(idx + 7)
+        linha.update(
+            {
+                "fatura_id": fat_id,
+                "mes_referencia": mes_ref,
+                "data_emissao": dt_emi,
+                "data_vencimento": dt_venc,
+                "data_pagamento": dt_pag,
+                "status_pagamento": status_pag,
+            }
+        )
+        erros.append(linha)
+
+    # 3 chave_inexistente (inclui o primeiro imóvel rejeitável de imoveis.csv, quando existir)
+    terceiro_imovel_inexistente = (
+        imoveis_rejeitaveis[0] if imoveis_rejeitaveis else "IMV-99903"
+    )
+    ids_inexistentes = ("IMV-99901", "IMV-99902", terceiro_imovel_inexistente)
+    for offset, imovel_id_inexistente in enumerate(ids_inexistentes, start=1):
+        erros.append(
+            {
+                "fatura_id": f"FAT-ERR-FK-{offset:03d}",
+                "imovel_id": imovel_id_inexistente,
+                "mes_referencia": mes_base.strftime("%Y-%m"),
+                "data_emissao": dt_emissao_base,
+                "data_vencimento": dt_venc_ok,
+                "data_pagamento": "",
+                "volume_faturado_m3": "15.00",
+                "valor_fatura": "124.50",
+                "status_pagamento": (
+                    "em_aberto" if (mes_base + timedelta(days=15)) > data_referencia else "vencida"
+                ),
+            }
+        )
+
+    return erros
+
+
+def gerar_faturas(
+    output_path: Path,
+    imoveis_csv: Path,
+    data_referencia: date,
+    seed: int = 42,
+) -> Path:
+    """Gera 12 meses fictícios e reproduzíveis de Faturas do ERP em CSV."""
+    rng = random.Random(seed + 1)
+    imoveis_validos, imoveis_rejeitaveis = _classificar_imoveis_csv(imoveis_csv, data_referencia)
+    meses = _ultimos_12_meses(data_referencia)
+
+    validas: list[dict[str, str]] = []
+    sequencial = 1
+    for imovel_id, categoria, dt_cadastro, dt_inativacao in imoveis_validos:
+        mes_cadastro = date(dt_cadastro.year, dt_cadastro.month, 1)
+        mes_inativacao = (
+            date(dt_inativacao.year, dt_inativacao.month, 1)
+            if dt_inativacao is not None
+            else None
+        )
+        for mes_ref in meses:
+            if mes_ref < mes_cadastro:
+                continue
+            if mes_inativacao is not None and mes_ref > mes_inativacao:
+                continue
+            validas.append(
+                _montar_fatura_valida(
+                    rng,
+                    f"FAT-{sequencial:06d}",
+                    imovel_id,
+                    categoria,
+                    mes_ref,
+                    data_referencia,
+                )
+            )
+            sequencial += 1
+
+    erros = _montar_erros_faturas(validas, imoveis_rejeitaveis, data_referencia)
+    registros = validas + erros
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    with output_path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=FATURAS_HEADERS)
         writer.writeheader()
         writer.writerows(registros)
 

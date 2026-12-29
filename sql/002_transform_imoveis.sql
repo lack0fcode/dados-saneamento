@@ -85,51 +85,16 @@ FROM deduplicado;
 
 TRUNCATE TABLE dw.dim_imovel, dw.dim_data RESTART IDENTITY CASCADE;
 
-INSERT INTO dw.dim_data (
-    data_sk,
-    data,
-    ano,
-    mes,
-    nome_mes,
-    trimestre,
-    dia,
-    dia_semana,
-    nome_dia_semana,
-    ano_mes,
-    eh_fim_de_semana
-)
-SELECT
-    TO_CHAR(d, 'YYYYMMDD')::integer AS data_sk,
-    d::date AS data,
-    EXTRACT(YEAR FROM d)::smallint AS ano,
-    EXTRACT(MONTH FROM d)::smallint AS mes,
-    (ARRAY[
-        'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
-        'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'
-    ])[EXTRACT(MONTH FROM d)::integer] AS nome_mes,
-    EXTRACT(QUARTER FROM d)::smallint AS trimestre,
-    EXTRACT(DAY FROM d)::smallint AS dia,
-    EXTRACT(DOW FROM d)::smallint AS dia_semana,
-    (ARRAY[
-        'Domingo', 'Segunda-feira', 'Terça-feira', 'Quarta-feira',
-        'Quinta-feira', 'Sexta-feira', 'Sábado'
-    ])[EXTRACT(DOW FROM d)::integer + 1] AS nome_dia_semana,
-    TO_CHAR(d, 'YYYY-MM') AS ano_mes,
-    EXTRACT(DOW FROM d) IN (0, 6) AS eh_fim_de_semana
-FROM (
-    SELECT
-        generate_series(
-            LEAST(
-                COALESCE(
-                    (SELECT MIN(dt_cadastro) FROM tmp_imoveis_classificados WHERE motivo IS NULL),
-                    current_setting('saneamento.data_carga')::date
-                ),
-                current_setting('saneamento.data_carga')::date - 365
-            ),
-            current_setting('saneamento.data_carga')::date,
-            INTERVAL '1 day'
-        )::date AS d
-) AS calendario;
+SELECT dw.garantir_dim_data(
+    LEAST(
+        COALESCE(
+            (SELECT MIN(dt_cadastro) FROM tmp_imoveis_classificados WHERE motivo IS NULL),
+            current_setting('saneamento.data_carga')::date
+        ),
+        current_setting('saneamento.data_carga')::date - 365
+    ),
+    current_setting('saneamento.data_carga')::date
+);
 
 INSERT INTO dw.dim_imovel (
     imovel_id,

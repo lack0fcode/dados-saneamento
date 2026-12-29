@@ -7,13 +7,14 @@ import pyarrow.parquet as pq
 
 from saneamento.config import Settings
 from saneamento.crypto import pseudonimizar_cpf
-from saneamento.generator import gerar_imoveis
+from saneamento.generator import gerar_faturas, gerar_imoveis
 from saneamento.raw import gravar_raw_parquet
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 SQL_DIR = PROJECT_ROOT / "sql"
 SCHEMA_SQL_PATH = SQL_DIR / "001_schema.sql"
 TRANSFORM_IMOVEIS_SQL_PATH = SQL_DIR / "002_transform_imoveis.sql"
+TRANSFORM_FATURAS_SQL_PATH = SQL_DIR / "003_transform_faturas.sql"
 
 
 @dataclass(frozen=True)
@@ -31,7 +32,19 @@ class ResultadoCarga:
     carga_id: int
     data_carga: date
     status: str
-    fonte: FonteResumo
+    fontes: dict[str, FonteResumo]
+
+    @property
+    def total_recebidos(self) -> int:
+        return sum(f.recebidos for f in self.fontes.values())
+
+    @property
+    def total_aceitos(self) -> int:
+        return sum(f.aceitos for f in self.fontes.values())
+
+    @property
+    def total_rejeitados(self) -> int:
+        return sum(f.rejeitados for f in self.fontes.values())
 
 
 def _aplicar_schema(settings: Settings) -> None:
@@ -57,32 +70,33 @@ def _iniciar_log_carga(log_conn: psycopg.Connection[tuple[object, ...]], data_ca
 def _registrar_sucesso(
     log_conn: psycopg.Connection[tuple[object, ...]],
     carga_id: int,
-    resumo: FonteResumo,
+    resumos: list[FonteResumo],
 ) -> None:
     with log_conn.transaction():
-        log_conn.execute(
-            """
-            INSERT INTO quality.log_cargas_fontes (
-                carga_id,
-                fonte,
-                hash_raw,
-                caminho_raw,
-                recebidos,
-                aceitos,
-                rejeitados
+        for resumo in resumos:
+            log_conn.execute(
+                """
+                INSERT INTO quality.log_cargas_fontes (
+                    carga_id,
+                    fonte,
+                    hash_raw,
+                    caminho_raw,
+                    recebidos,
+                    aceitos,
+                    rejeitados
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                """,
+                (
+                    carga_id,
+                    resumo.fonte,
+                    resumo.hash_raw,
+                    str(resumo.caminho_raw),
+                    resumo.recebidos,
+                    resumo.aceitos,
+                    resumo.rejeitados,
+                ),
             )
-            VALUES (%s, %s, %s, %s, %s, %s, %s)
-            """,
-            (
-                carga_id,
-                resumo.fonte,
-                resumo.hash_raw,
-                str(resumo.caminho_raw),
-                resumo.recebidos,
-                resumo.aceitos,
-                resumo.rejeitados,
-            ),
-        )
         log_conn.execute(
             """
             UPDATE quality.log_cargas
@@ -108,7 +122,7 @@ def _registrar_falha(
     )
 
 
-def _ler_linhas_staging(parquet_path: Path, secret_key: str) -> list[tuple[object, ...]]:
+def _ler_linhas_staging_imoveis(parquet_path: Path, secret_key: str) -> list[tuple[object, ...]]:
     table = pq.read_table(parquet_path)
     linhas: list[tuple[object, ...]] = []
     for indice, registro in enumerate(table.to_pylist(), start=1):
@@ -129,13 +143,64 @@ def _ler_linhas_staging(parquet_path: Path, secret_key: str) -> list[tuple[objec
     return linhas
 
 
+def _ler_linhas_staging_faturas(parquet_path: Path) -> list[tuple[object, ...]]:
+    table = pq.read_table(parquet_path)
+    linhas: list[tuple[object, ...]] = []
+    for indice, registro in enumerate(table.to_pylist(), start=1):
+        linhas.append(
+            (
+                indice,
+                registro.get("fatura_id"),
+                registro.get("imovel_id"),
+                registro.get("mes_referencia"),
+                registro.get("data_emissao"),
+                registro.get("data_vencimento"),
+                registro.get("data_pagamento"),
+                registro.get("volume_faturado_m3"),
+                registro.get("valor_fatura"),
+                registro.get("status_pagamento"),
+            )
+        )
+    return linhas
+
+
+def _obter_contagens_fonte(
+    cur: psycopg.Cursor[tuple[object, ...]],
+    carga_id: int,
+    fonte: str,
+    staging_table: str,
+    dw_table: str,
+) -> tuple[int, int, int]:
+    counts_row = cur.execute(
+        f"""
+        SELECT
+            (SELECT COUNT(*)::integer FROM {staging_table}),
+            (SELECT COUNT(*)::integer FROM {dw_table}),
+            (
+                SELECT COUNT(*)::integer
+                FROM quality.rejeitados
+                WHERE carga_id = %s AND fonte = %s
+            )
+        """,
+        (carga_id, fonte),
+    ).fetchone()
+    if counts_row is None:
+        raise RuntimeError(f"Não foi possível obter contagens da fonte {fonte}")
+    return (
+        int(str(counts_row[0])),
+        int(str(counts_row[1])),
+        int(str(counts_row[2])),
+    )
+
+
 def executar_carga(
     settings: Settings,
     data_carga: date | None = None,
-    input_csv: Path | None = None,
+    input_imoveis_csv: Path | None = None,
+    input_faturas_csv: Path | None = None,
     seed: int = 42,
 ) -> ResultadoCarga:
-    """Executa a carga ponta a ponta de Imóveis (raw -> staging -> dw/quality).
+    """Executa a carga ponta a ponta (raw -> staging -> dw/quality).
 
     Conforme ADR 0002:
     - ``raw`` é imutável e endereçado por hash na partição do dia.
@@ -144,24 +209,44 @@ def executar_carga(
       conexão separada, fora da transação principal.
     """
     data_execucao = data_carga or date.today()
-    csv_path = (
-        input_csv
-        if input_csv is not None
+    imoveis_csv_path = (
+        input_imoveis_csv
+        if input_imoveis_csv is not None
         else gerar_imoveis(settings.data_input_dir / "imoveis.csv", data_execucao, seed=seed)
     )
-    artifact = gravar_raw_parquet("imoveis", csv_path, settings.raw_dir, data_execucao)
+    faturas_csv_path = (
+        input_faturas_csv
+        if input_faturas_csv is not None
+        else gerar_faturas(
+            settings.data_input_dir / "faturas.csv",
+            imoveis_csv_path,
+            data_execucao,
+            seed=seed,
+        )
+    )
+    imoveis_artifact = gravar_raw_parquet(
+        "imoveis", imoveis_csv_path, settings.raw_dir, data_execucao
+    )
+    faturas_artifact = gravar_raw_parquet(
+        "faturas", faturas_csv_path, settings.raw_dir, data_execucao
+    )
 
     _aplicar_schema(settings)
-    transform_sql = TRANSFORM_IMOVEIS_SQL_PATH.read_text(encoding="utf-8")
+    transform_imoveis_sql = TRANSFORM_IMOVEIS_SQL_PATH.read_text(encoding="utf-8")
+    transform_faturas_sql = TRANSFORM_FATURAS_SQL_PATH.read_text(encoding="utf-8")
 
     with psycopg.connect(settings.dsn, autocommit=True) as log_conn:
         carga_id = _iniciar_log_carga(log_conn, data_execucao)
         try:
-            linhas_staging = _ler_linhas_staging(artifact.caminho, settings.hmac_secret_key)
+            linhas_imoveis = _ler_linhas_staging_imoveis(
+                imoveis_artifact.caminho,
+                settings.hmac_secret_key,
+            )
+            linhas_faturas = _ler_linhas_staging_faturas(faturas_artifact.caminho)
 
             with psycopg.connect(settings.dsn) as main_conn:
                 with main_conn.cursor() as cur:
-                    cur.execute("TRUNCATE TABLE staging.imoveis")
+                    cur.execute("TRUNCATE TABLE staging.imoveis, staging.faturas")
                     cur.executemany(
                         """
                         INSERT INTO staging.imoveis (
@@ -178,7 +263,25 @@ def executar_carga(
                         )
                         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                         """,
-                        linhas_staging,
+                        linhas_imoveis,
+                    )
+                    cur.executemany(
+                        """
+                        INSERT INTO staging.faturas (
+                            linha_origem,
+                            fatura_id,
+                            imovel_id,
+                            mes_referencia,
+                            data_emissao,
+                            data_vencimento,
+                            data_pagamento,
+                            volume_faturado_m3,
+                            valor_fatura,
+                            status_pagamento
+                        )
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                        """,
+                        linhas_faturas,
                     )
                     cur.execute(
                         "SELECT set_config('saneamento.data_carga', %s, true)",
@@ -188,46 +291,43 @@ def executar_carga(
                         "SELECT set_config('saneamento.carga_id', %s, true)",
                         (str(carga_id),),
                     )
-                    cur.execute(transform_sql)
+                    cur.execute(transform_imoveis_sql)
+                    cur.execute(transform_faturas_sql)
 
-                    counts_row = cur.execute(
-                        """
-                        SELECT
-                            (SELECT COUNT(*)::integer FROM staging.imoveis),
-                            (SELECT COUNT(*)::integer FROM dw.dim_imovel),
-                            (
-                                SELECT COUNT(*)::integer
-                                FROM quality.rejeitados
-                                WHERE carga_id = %s AND fonte = 'imoveis'
-                            )
-                        """,
-                        (carga_id,),
-                    ).fetchone()
-                    if counts_row is None:
-                        raise RuntimeError("Não foi possível obter contagens da carga de imóveis")
-                    recebidos, aceitos, rejeitados = (
-                        int(str(counts_row[0])),
-                        int(str(counts_row[1])),
-                        int(str(counts_row[2])),
+                    imoveis_counts = _obter_contagens_fonte(
+                        cur, carga_id, "imoveis", "staging.imoveis", "dw.dim_imovel"
+                    )
+                    faturas_counts = _obter_contagens_fonte(
+                        cur, carga_id, "faturas", "staging.faturas", "dw.fato_fatura"
                     )
                 main_conn.commit()
         except Exception as exc:
             _registrar_falha(log_conn, carga_id, exc)
             raise
 
-        resumo = FonteResumo(
-            fonte=artifact.fonte,
-            hash_raw=artifact.hash_sha256,
-            caminho_raw=artifact.caminho,
-            recebidos=recebidos,
-            aceitos=aceitos,
-            rejeitados=rejeitados,
-        )
-        _registrar_sucesso(log_conn, carga_id, resumo)
+        resumos = [
+            FonteResumo(
+                fonte=imoveis_artifact.fonte,
+                hash_raw=imoveis_artifact.hash_sha256,
+                caminho_raw=imoveis_artifact.caminho,
+                recebidos=imoveis_counts[0],
+                aceitos=imoveis_counts[1],
+                rejeitados=imoveis_counts[2],
+            ),
+            FonteResumo(
+                fonte=faturas_artifact.fonte,
+                hash_raw=faturas_artifact.hash_sha256,
+                caminho_raw=faturas_artifact.caminho,
+                recebidos=faturas_counts[0],
+                aceitos=faturas_counts[1],
+                rejeitados=faturas_counts[2],
+            ),
+        ]
+        _registrar_sucesso(log_conn, carga_id, resumos)
 
     return ResultadoCarga(
         carga_id=carga_id,
         data_carga=data_execucao,
         status="sucesso",
-        fonte=resumo,
+        fontes={r.fonte: r for r in resumos},
     )
