@@ -1,6 +1,7 @@
 import contextlib
 import csv
 import hashlib
+import json
 import os
 import tempfile
 from collections.abc import Callable
@@ -99,6 +100,43 @@ def gravar_raw_parquet(
         fonte=fonte,
         hash_sha256=hash_sha256,
         table_factory=lambda: _csv_para_tabela_strings(source_csv),
+        raw_dir=raw_dir,
+        data_carga=data_carga,
+    )
+
+
+def _json_para_tabela_strings(source_json: Path, colunas: tuple[str, ...]) -> pa.Table:
+    dados = json.loads(source_json.read_text(encoding="utf-8"))
+    if not isinstance(dados, list):
+        raise ValueError(f"Arquivo JSON deve conter uma lista JSON na raiz: {source_json}")
+    registros: list[dict[str, str]] = []
+    for indice, item in enumerate(dados, start=1):
+        if not isinstance(item, dict):
+            raise ValueError(
+                f"Item {indice} do arquivo JSON deve ser um objeto JSON: {source_json}"
+            )
+        registros.append(
+            {
+                campo: "" if item.get(campo) is None else str(item.get(campo))
+                for campo in colunas
+            }
+        )
+    return _registros_para_tabela_strings(colunas, registros)
+
+
+def gravar_raw_json_parquet(
+    fonte: str,
+    source_json: Path,
+    colunas: tuple[str, ...],
+    raw_dir: Path,
+    data_carga: date,
+) -> RawArtifact:
+    """Grava o JSON (lista de objetos) na camada raw em Parquet endereçado por hash."""
+    hash_sha256 = _calcular_sha256(source_json)
+    return _gravar_parquet_por_hash(
+        fonte=fonte,
+        hash_sha256=hash_sha256,
+        table_factory=lambda: _json_para_tabela_strings(source_json, colunas),
         raw_dir=raw_dir,
         data_carga=data_carga,
     )

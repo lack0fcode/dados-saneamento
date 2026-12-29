@@ -1,8 +1,26 @@
 import csv
+import json
+import math
+from collections import Counter
 from datetime import date
 from pathlib import Path
 
-from saneamento.generator import gerar_faturas, gerar_imoveis
+from saneamento.chuva import extrair_registros_chuva, ler_chuva_fixture
+from saneamento.generator import CHAMADOS_COLUNAS, gerar_chamados, gerar_faturas, gerar_imoveis
+
+FIXTURE_CHUVA_PATH = (
+    Path(__file__).resolve().parents[1] / "data" / "fixtures" / "open_meteo_chuva.json"
+)
+
+
+def _pearson(xs: list[float], ys: list[float]) -> float:
+    n = len(xs)
+    mean_x = sum(xs) / n
+    mean_y = sum(ys) / n
+    num = sum((x - mean_x) * (y - mean_y) for x, y in zip(xs, ys, strict=True))
+    den_x = math.sqrt(sum((x - mean_x) ** 2 for x in xs))
+    den_y = math.sqrt(sum((y - mean_y) ** 2 for y in ys))
+    return num / (den_x * den_y)
 
 
 def test_gerar_imoveis_is_deterministic_with_fixed_seed(tmp_path: Path) -> None:
@@ -205,3 +223,177 @@ def test_gerar_faturas_produces_12_months_and_four_error_classes(tmp_path: Path)
         and r["imovel_id"] not in valid_imovel_ids
     ]
     assert len(missing_fk) == 3
+
+
+def test_gerar_chamados_is_deterministic_with_fixed_seed(tmp_path: Path) -> None:
+    ref_date = date(2026, 12, 29)
+    imoveis_csv = gerar_imoveis(tmp_path / "imoveis.csv", ref_date, seed=42)
+    registros_chuva = extrair_registros_chuva(ler_chuva_fixture(FIXTURE_CHUVA_PATH))
+
+    first = gerar_chamados(
+        tmp_path / "chamados_a.json", imoveis_csv, registros_chuva, ref_date, seed=42
+    )
+    second = gerar_chamados(
+        tmp_path / "chamados_b.json", imoveis_csv, registros_chuva, ref_date, seed=42
+    )
+
+    assert first.read_bytes() == second.read_bytes()
+
+
+def test_gerar_chamados_correlates_reclamacoes_with_rain_and_includes_four_error_classes(
+    tmp_path: Path,
+) -> None:
+    ref_date = date(2026, 12, 29)
+    imoveis_csv = gerar_imoveis(tmp_path / "imoveis.csv", ref_date, seed=42)
+    registros_chuva = extrair_registros_chuva(ler_chuva_fixture(FIXTURE_CHUVA_PATH))
+    output = gerar_chamados(
+        tmp_path / "chamados.json", imoveis_csv, registros_chuva, ref_date, seed=42
+    )
+
+    with imoveis_csv.open(encoding="utf-8", newline="") as handle:
+        imoveis_rows = list(csv.DictReader(handle))
+    valid_imovel_ids = {
+        r["imovel_id"]
+        for r in imoveis_rows
+        if r["imovel_id"]
+        and r["bairro"]
+        and r["categoria"] in {"residencial", "comercial", "industrial", "publico"}
+        and r["status"] in {"ativo", "inativo"}
+        and r["data_cadastro"]
+        and not r["imovel_id"].startswith("IMV-ERR-")
+    }
+
+    rows = json.loads(output.read_text(encoding="utf-8"))
+    assert isinstance(rows, list)
+    assert len(rows) > 1500
+    assert tuple(rows[0].keys()) == CHAMADOS_COLUNAS
+
+    tipos = {r["tipo"] for r in rows if r["tipo"]}
+    assert tipos == {"solicitação", "informação", "reclamação"}
+
+    # Cobertura de pelo menos 12 meses distintos
+    valid_months = set()
+    for r in rows:
+        dt_txt = r["data_abertura"]
+        if len(dt_txt) == 10:
+            try:
+                dt = date.fromisoformat(dt_txt)
+            except ValueError:
+                continue
+            if dt <= ref_date:
+                valid_months.add(dt.strftime("%Y-%m"))
+    assert len(valid_months) >= 12
+
+    # Correlação visível entre chuva diária e reclamações válidas (excluindo erros propositais)
+    chuva_por_dia: dict[date, float] = {}
+    for ch in registros_chuva:
+        dt_txt = ch["data_medicao"]
+        prec_txt = ch["precipitacao_mm"]
+        if len(dt_txt) != 10 or not prec_txt:
+            continue
+        try:
+            dt = date.fromisoformat(dt_txt)
+            prec = float(prec_txt)
+        except ValueError:
+            continue
+        if dt <= ref_date and math.isfinite(prec) and prec >= 0 and dt not in chuva_por_dia:
+            chuva_por_dia[dt] = prec
+
+    reclamacoes_por_dia: Counter[date] = Counter()
+    ids_vistos: set[str] = set()
+    for r in rows:
+        cid = r["chamado_id"]
+        if not cid or cid.startswith("CHM-ERR-") or cid in ids_vistos:
+            continue
+        ids_vistos.add(cid)
+        if r["tipo"] == "reclamação":
+            reclamacoes_por_dia[date.fromisoformat(r["data_abertura"])] += 1
+
+    dias = sorted(chuva_por_dia)
+    xs = [chuva_por_dia[d] for d in dias]
+    ys = [float(reclamacoes_por_dia[d]) for d in dias]
+    dry = [reclamacoes_por_dia[d] for d in dias if chuva_por_dia[d] == 0.0]
+    heavy = [reclamacoes_por_dia[d] for d in dias if chuva_por_dia[d] >= 20.0]
+    assert len(dry) > 0 and len(heavy) > 0
+    assert (sum(heavy) / len(heavy)) >= 3.0 * (sum(dry) / len(dry))
+    assert _pearson(xs, ys) > 0.65
+
+    # Erros propositais: duplicado
+    non_empty_ids = [r["chamado_id"] for r in rows if r["chamado_id"]]
+    assert len(non_empty_ids) - len(set(non_empty_ids)) >= 3
+
+    # Erros propositais: campo_obrigatorio
+    missing_required = [
+        r
+        for r in rows
+        if not r["chamado_id"] or not r["imovel_id"] or not r["tipo"] or not r["data_abertura"]
+    ]
+    assert len(missing_required) == 4
+
+    # Erros propositais: data_incoerente
+    incoherent = 0
+    for r in rows:
+        if not r["chamado_id"] or not r["imovel_id"] or not r["tipo"] or not r["data_abertura"]:
+            continue
+        try:
+            dt_ab = date.fromisoformat(r["data_abertura"])
+        except ValueError:
+            incoherent += 1
+            continue
+        if dt_ab > ref_date:
+            incoherent += 1
+            continue
+        dt_enc_txt = r["data_encerramento"]
+        if dt_enc_txt:
+            try:
+                dt_enc = date.fromisoformat(dt_enc_txt)
+            except ValueError:
+                incoherent += 1
+                continue
+            if dt_enc < dt_ab or dt_enc > ref_date or r["status"] == "aberto":
+                incoherent += 1
+    assert incoherent == 4
+
+    # Erros propositais: chave_inexistente
+    missing_fk = [
+        r
+        for r in rows
+        if r["chamado_id"]
+        and r["imovel_id"]
+        and r["tipo"]
+        and r["data_abertura"]
+        and r["imovel_id"] not in valid_imovel_ids
+    ]
+    assert len(missing_fk) == 3
+
+
+def test_gerar_chamados_ignores_overflow_and_non_finite_rain_values(tmp_path: Path) -> None:
+    ref_date = date(2026, 12, 29)
+    imoveis_csv = gerar_imoveis(tmp_path / "imoveis.csv", ref_date, seed=42)
+    registros_chuva = [
+        {"data_medicao": "2026-12-23", "precipitacao_mm": "10.0"},
+        {"data_medicao": "2026-12-24", "precipitacao_mm": "1e12"},
+        {"data_medicao": "2026-12-25", "precipitacao_mm": "NaN"},
+        {"data_medicao": "2026-12-26", "precipitacao_mm": "-5.0"},
+        {"data_medicao": "2026-12-27", "precipitacao_mm": "Infinity"},
+        {"data_medicao": "2026-12-28", "precipitacao_mm": "1000000"},
+    ]
+
+    output = gerar_chamados(
+        tmp_path / "chamados_overflow.json", imoveis_csv, registros_chuva, ref_date, seed=42
+    )
+    rows = json.loads(output.read_text(encoding="utf-8"))
+
+    reclamacoes_validas_por_dia: Counter[str] = Counter()
+    ids_vistos: set[str] = set()
+    for r in rows:
+        cid = r["chamado_id"]
+        if not cid or cid.startswith("CHM-ERR-") or cid in ids_vistos:
+            continue
+        ids_vistos.add(cid)
+        if r["tipo"] == "reclamação":
+            reclamacoes_validas_por_dia[r["data_abertura"]] += 1
+
+    # Valores inválidos (NaN, negativo, infinito, overflow >= 1_000_000) caem no baseline (1..2)
+    for dt_invalida in ("2026-12-24", "2026-12-25", "2026-12-26", "2026-12-27", "2026-12-28"):
+        assert 1 <= reclamacoes_validas_por_dia[dt_invalida] <= 2

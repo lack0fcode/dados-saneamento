@@ -17,7 +17,7 @@ def test_executar_carga_chuva_offline_end_to_end(db_settings: Settings) -> None:
     chuva = resultado.fontes["chuva"]
 
     assert resultado.status == "sucesso"
-    assert set(resultado.fontes.keys()) == {"imoveis", "faturas", "chuva"}
+    assert set(resultado.fontes.keys()) == {"imoveis", "faturas", "chamados", "chuva"}
     assert chuva.fonte == "chuva"
     assert chuva.recebidos == 372
     assert chuva.aceitos == 365
@@ -59,7 +59,7 @@ def test_executar_carga_chuva_offline_end_to_end(db_settings: Settings) -> None:
             """,
             (resultado.carga_id,),
         ).fetchall()
-        assert len(fontes_log) == 3
+        assert len(fontes_log) == 4
         for _fonte, recebidos, aceitos, rejeitados in fontes_log:
             assert int(str(recebidos)) == int(str(aceitos)) + int(str(rejeitados))
 

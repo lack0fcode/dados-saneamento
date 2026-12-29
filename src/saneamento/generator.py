@@ -1,4 +1,6 @@
 import csv
+import json
+import math
 import random
 from datetime import date, timedelta
 from pathlib import Path
@@ -85,6 +87,38 @@ FATURAS_HEADERS: tuple[str, ...] = (
     "valor_fatura",
     "status_pagamento",
 )
+
+CHAMADOS_COLUNAS: tuple[str, ...] = (
+    "chamado_id",
+    "imovel_id",
+    "nome_solicitante",
+    "cpf_solicitante",
+    "tipo",
+    "canal",
+    "motivo_contato",
+    "status",
+    "data_abertura",
+    "data_encerramento",
+)
+
+CANAIS_CHAMADO: tuple[str, ...] = ("telefone", "whatsapp", "app", "portal", "presencial")
+PESOS_CANAIS_CHAMADO: tuple[float, ...] = (0.35, 0.25, 0.20, 0.12, 0.08)
+
+MOTIVOS_POR_TIPO: dict[str, tuple[str, ...]] = {
+    "reclamação": ("vazamento_esgoto", "entupimento_rede", "retorno_esgoto", "mau_cheiro"),
+    "solicitação": (
+        "ligacao_esgoto",
+        "manutencao_ramal",
+        "desobstrucao_preventiva",
+        "segunda_via_fatura",
+    ),
+    "informação": (
+        "duvida_tarifa",
+        "consulta_prazo",
+        "atualizacao_cadastral",
+        "status_atendimento",
+    ),
+}
 
 NUM_IMOVEIS_VALIDOS = 800
 
@@ -475,4 +509,222 @@ def gerar_faturas(
         writer.writeheader()
         writer.writerows(registros)
 
+    return output_path
+
+
+def _mapear_chuva_por_dia(
+    registros_chuva: list[dict[str, str]],
+    data_referencia: date,
+) -> dict[date, float]:
+    chuva_por_dia: dict[date, float] = {}
+    for registro in registros_chuva:
+        dt = _parse_data_iso_ou_none(registro.get("data_medicao") or "")
+        if dt is None or dt > data_referencia or dt in chuva_por_dia:
+            continue
+        prec_txt = (registro.get("precipitacao_mm") or "").strip()
+        if not prec_txt:
+            continue
+        try:
+            precip = float(prec_txt)
+        except ValueError:
+            continue
+        if not math.isfinite(precip) or precip < 0 or precip >= 1_000_000:
+            continue
+        chuva_por_dia[dt] = precip
+    return chuva_por_dia
+
+
+def _qtd_reclamacoes_para_chuva(rng: random.Random, precipitacao_mm: float) -> int:
+    if precipitacao_mm < 1.0:
+        return rng.randint(1, 2)
+    if precipitacao_mm < 10.0:
+        return rng.randint(2, 4)
+    if precipitacao_mm < 25.0:
+        return rng.randint(5, 8)
+    return rng.randint(9, 14) + min(10, int(precipitacao_mm // 15))
+
+
+def _montar_chamado_valido(
+    rng: random.Random,
+    chamado_id: str,
+    imovel_id: str,
+    tipo: str,
+    data_abertura: date,
+    data_referencia: date,
+    precipitacao_mm: float,
+) -> dict[str, str]:
+    canal = rng.choices(CANAIS_CHAMADO, weights=PESOS_CANAIS_CHAMADO, k=1)[0]
+    if tipo == "reclamação" and precipitacao_mm >= 10.0:
+        motivo_contato = rng.choices(
+            MOTIVOS_POR_TIPO["reclamação"],
+            weights=(0.35, 0.35, 0.25, 0.05),
+            k=1,
+        )[0]
+    else:
+        motivo_contato = rng.choice(MOTIVOS_POR_TIPO[tipo])
+
+    dias_ate_ref = (data_referencia - data_abertura).days
+    if dias_ate_ref <= 5 and rng.random() < 0.65:
+        status = "aberto"
+        data_encerramento = ""
+    else:
+        status = "encerrado"
+        dias_resolucao = rng.randint(0, min(10, dias_ate_ref))
+        data_encerramento = (data_abertura + timedelta(days=dias_resolucao)).isoformat()
+
+    return {
+        "chamado_id": chamado_id,
+        "imovel_id": imovel_id,
+        "nome_solicitante": _gerar_nome_ficticio(rng),
+        "cpf_solicitante": _gerar_cpf_ficticio(rng),
+        "tipo": tipo,
+        "canal": canal,
+        "motivo_contato": motivo_contato,
+        "status": status,
+        "data_abertura": data_abertura.isoformat(),
+        "data_encerramento": data_encerramento,
+    }
+
+
+def _montar_erros_chamados(
+    validos: list[dict[str, str]],
+    imoveis_rejeitaveis: list[str],
+    data_referencia: date,
+) -> list[dict[str, str]]:
+    if not validos:
+        return []
+
+    def _pegar_valido(idx: int) -> dict[str, str]:
+        return dict(validos[idx % len(validos)])
+
+    erros: list[dict[str, str]] = []
+
+    # 3 duplicados (reutilizam chamado_id de registros válidos)
+    for idx in (0, 5, 10):
+        erros.append(_pegar_valido(idx))
+
+    # 4 campo_obrigatorio
+    campos_obrigatorios = ("chamado_id", "imovel_id", "tipo", "data_abertura")
+    for offset, campo in enumerate(campos_obrigatorios, start=1):
+        linha = _pegar_valido(offset)
+        linha["chamado_id"] = f"CHM-ERR-OBR-{offset:03d}"
+        linha[campo] = ""
+        erros.append(linha)
+
+    # 4 data_incoerente
+    casos_data = [
+        ("CHM-ERR-DAT-001", "2026-02-30", "", "aberto"),
+        (
+            "CHM-ERR-DAT-002",
+            (data_referencia + timedelta(days=10)).isoformat(),
+            "",
+            "aberto",
+        ),
+        (
+            "CHM-ERR-DAT-003",
+            (data_referencia - timedelta(days=5)).isoformat(),
+            (data_referencia - timedelta(days=10)).isoformat(),
+            "encerrado",
+        ),
+        (
+            "CHM-ERR-DAT-004",
+            (data_referencia - timedelta(days=10)).isoformat(),
+            (data_referencia - timedelta(days=5)).isoformat(),
+            "aberto",
+        ),
+    ]
+    for offset, (chamado_id, dt_abertura, dt_encerramento, status) in enumerate(
+        casos_data, start=1
+    ):
+        linha = _pegar_valido(offset + 4)
+        linha.update(
+            {
+                "chamado_id": chamado_id,
+                "data_abertura": dt_abertura,
+                "data_encerramento": dt_encerramento,
+                "status": status,
+            }
+        )
+        erros.append(linha)
+
+    # 3 chave_inexistente (inclui o primeiro imóvel rejeitável de imoveis.csv, quando existir)
+    terceiro_imovel_inexistente = (
+        imoveis_rejeitaveis[0] if imoveis_rejeitaveis else "IMV-99903"
+    )
+    ids_inexistentes = ("IMV-99901", "IMV-99902", terceiro_imovel_inexistente)
+    dt_abertura_fk = (data_referencia - timedelta(days=2)).isoformat()
+    for offset, imovel_id_inexistente in enumerate(ids_inexistentes, start=1):
+        linha = _pegar_valido(offset + 8)
+        linha.update(
+            {
+                "chamado_id": f"CHM-ERR-FK-{offset:03d}",
+                "imovel_id": imovel_id_inexistente,
+                "tipo": "reclamação",
+                "canal": "telefone",
+                "motivo_contato": "vazamento_esgoto",
+                "status": "aberto",
+                "data_abertura": dt_abertura_fk,
+                "data_encerramento": "",
+            }
+        )
+        erros.append(linha)
+
+    return erros
+
+
+def gerar_chamados(
+    output_path: Path,
+    imoveis_csv: Path,
+    registros_chuva: list[dict[str, str]],
+    data_referencia: date,
+    seed: int = 42,
+) -> Path:
+    """Gera 12 meses fictícios e reproduzíveis de Chamados do CRM correlacionados à chuva."""
+    rng = random.Random(seed + 2)
+    imoveis_validos, imoveis_rejeitaveis = _classificar_imoveis_csv(imoveis_csv, data_referencia)
+    chuva_por_dia = _mapear_chuva_por_dia(registros_chuva, data_referencia)
+
+    validos: list[dict[str, str]] = []
+    sequencial = 1
+    data_inicio = data_referencia - timedelta(days=364)
+    for offset in range(365):
+        dia = data_inicio + timedelta(days=offset)
+        elegiveis = [
+            imv[0]
+            for imv in imoveis_validos
+            if imv[2] <= dia and (imv[3] is None or imv[3] >= dia)
+        ]
+        if not elegiveis:
+            continue
+
+        precip = chuva_por_dia.get(dia, 0.0)
+        contagens = (
+            ("solicitação", rng.randint(1, 3)),
+            ("informação", rng.randint(1, 3)),
+            ("reclamação", _qtd_reclamacoes_para_chuva(rng, precip)),
+        )
+        for tipo, quantidade in contagens:
+            for _ in range(quantidade):
+                imovel_id = rng.choice(elegiveis)
+                validos.append(
+                    _montar_chamado_valido(
+                        rng,
+                        f"CHM-{sequencial:06d}",
+                        imovel_id,
+                        tipo,
+                        dia,
+                        data_referencia,
+                        precip,
+                    )
+                )
+                sequencial += 1
+
+    erros = _montar_erros_chamados(validos, imoveis_rejeitaveis, data_referencia)
+    registros = validos + erros
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_text(
+        json.dumps(registros, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
     return output_path

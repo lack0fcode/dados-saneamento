@@ -1,10 +1,16 @@
 import hashlib
+import json
 from datetime import date
 from pathlib import Path
 
 import pyarrow.parquet as pq
+import pytest
 
-from saneamento.raw import gravar_raw_parquet, gravar_raw_registros_parquet
+from saneamento.raw import (
+    gravar_raw_json_parquet,
+    gravar_raw_parquet,
+    gravar_raw_registros_parquet,
+)
 
 
 def test_gravar_raw_parquet_writes_hash_addressed_partition(tmp_path: Path) -> None:
@@ -122,3 +128,100 @@ def test_gravar_raw_registros_parquet_writes_hash_addressed_partition_and_reuses
     assert first.caminho.exists()
     assert third.caminho.exists()
     assert len(list(partition.glob("*.parquet"))) == 2
+
+
+def test_gravar_raw_json_parquet_writes_hash_addressed_partition_and_reuses(
+    tmp_path: Path,
+) -> None:
+    raw_dir = tmp_path / "raw"
+    load_date = date(2026, 12, 29)
+    colunas = ("chamado_id", "cpf_solicitante", "data_abertura", "data_encerramento")
+    source = tmp_path / "chamados.json"
+    source.write_text(
+        json.dumps(
+            [
+                {
+                    "chamado_id": "CHM-000001",
+                    "cpf_solicitante": "00123456789",
+                    "data_abertura": "2026-02-30",
+                    "data_encerramento": None,
+                },
+                {
+                    "chamado_id": "CHM-000002",
+                    "cpf_solicitante": "00987654321",
+                    "data_abertura": "2026-12-29",
+                },
+            ],
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    expected_hash = hashlib.sha256(source.read_bytes()).hexdigest()
+
+    first = gravar_raw_json_parquet("chamados", source, colunas, raw_dir, load_date)
+    expected_path = raw_dir / "chamados" / "data_carga=2026-12-29" / f"{expected_hash}.parquet"
+    assert first.caminho == expected_path
+    assert first.hash_sha256 == expected_hash
+    assert first.fonte == "chamados"
+    assert first.data_carga == load_date
+    assert expected_path.exists()
+
+    # Preserva strings literais (zeros à esquerda, datas inválidas, None/ausente -> "")
+    assert pq.read_table(expected_path).to_pylist() == [
+        {
+            "chamado_id": "CHM-000001",
+            "cpf_solicitante": "00123456789",
+            "data_abertura": "2026-02-30",
+            "data_encerramento": "",
+        },
+        {
+            "chamado_id": "CHM-000002",
+            "cpf_solicitante": "00987654321",
+            "data_abertura": "2026-12-29",
+            "data_encerramento": "",
+        },
+    ]
+
+    stat_before = first.caminho.stat()
+    second = gravar_raw_json_parquet("chamados", source, colunas, raw_dir, load_date)
+    stat_after = second.caminho.stat()
+    assert second.caminho == first.caminho
+    assert stat_after.st_ino == stat_before.st_ino
+    assert stat_after.st_mtime_ns == stat_before.st_mtime_ns
+
+    # Conteúdo diferente no mesmo dia mantém ambos os arquivos na partição
+    source.write_text(
+        json.dumps(
+            [
+                {
+                    "chamado_id": "CHM-000003",
+                    "cpf_solicitante": "00111222333",
+                    "data_abertura": "2026-12-29",
+                    "data_encerramento": "",
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+    third = gravar_raw_json_parquet("chamados", source, colunas, raw_dir, load_date)
+    partition = raw_dir / "chamados" / "data_carga=2026-12-29"
+    assert third.caminho != first.caminho
+    assert first.caminho.exists()
+    assert third.caminho.exists()
+    assert len(list(partition.glob("*.parquet"))) == 2
+
+
+def test_gravar_raw_json_parquet_rejects_invalid_root_or_item(tmp_path: Path) -> None:
+    raw_dir = tmp_path / "raw"
+    load_date = date(2026, 12, 29)
+    colunas = ("chamado_id",)
+
+    not_list = tmp_path / "not_list.json"
+    not_list.write_text(json.dumps({"chamado_id": "CHM-1"}), encoding="utf-8")
+    with pytest.raises(ValueError, match="lista JSON"):
+        gravar_raw_json_parquet("chamados", not_list, colunas, raw_dir, load_date)
+
+    bad_item = tmp_path / "bad_item.json"
+    bad_item.write_text(json.dumps(["nao-eh-objeto"]), encoding="utf-8")
+    with pytest.raises(ValueError, match="objeto JSON"):
+        gravar_raw_json_parquet("chamados", bad_item, colunas, raw_dir, load_date)

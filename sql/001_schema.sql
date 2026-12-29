@@ -90,6 +90,20 @@ CREATE TABLE IF NOT EXISTS staging.faturas (
     status_pagamento TEXT
 );
 
+CREATE TABLE IF NOT EXISTS staging.chamados (
+    linha_origem INTEGER NOT NULL,
+    chamado_id TEXT,
+    imovel_id TEXT,
+    nome_solicitante TEXT,
+    cpf_hmac TEXT,
+    tipo TEXT,
+    canal TEXT,
+    motivo_contato TEXT,
+    status TEXT,
+    data_abertura TEXT,
+    data_encerramento TEXT
+);
+
 CREATE TABLE IF NOT EXISTS staging.chuva (
     linha_origem INTEGER NOT NULL,
     data_medicao TEXT,
@@ -184,6 +198,20 @@ CREATE TABLE IF NOT EXISTS dw.fato_fatura (
     valor_fatura NUMERIC(12, 2) NOT NULL CHECK (valor_fatura >= 0),
     status_pagamento TEXT NOT NULL CHECK (status_pagamento IN ('paga', 'em_aberto', 'vencida')),
     CONSTRAINT uq_fato_fatura_imovel_mes UNIQUE (imovel_sk, mes_referencia)
+);
+
+CREATE TABLE IF NOT EXISTS dw.fato_chamado (
+    chamado_sk BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    chamado_id TEXT NOT NULL UNIQUE,
+    imovel_sk INTEGER NOT NULL REFERENCES dw.dim_imovel(imovel_sk),
+    data_abertura DATE NOT NULL,
+    data_abertura_sk INTEGER NOT NULL REFERENCES dw.dim_data(data_sk),
+    data_encerramento DATE,
+    data_encerramento_sk INTEGER REFERENCES dw.dim_data(data_sk),
+    tipo TEXT NOT NULL CHECK (tipo IN ('solicitação', 'informação', 'reclamação')),
+    canal TEXT NOT NULL CHECK (canal IN ('telefone', 'whatsapp', 'app', 'portal', 'presencial')),
+    motivo_contato TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('aberto', 'encerrado'))
 );
 
 CREATE TABLE IF NOT EXISTS dw.fato_chuva (
