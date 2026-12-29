@@ -137,7 +137,7 @@ docker compose down -v    # para o container e remove os dados locais do banco
 Para execuções periódicas sem depender de shell interativo, o repositório inclui dois pontos de entrada que reaproveitam `make run` e gravam um log próprio por execução em `logs/carga_YYYYMMDD_HHMMSS_<pid>.log` (diretório ignorado pelo `.gitignore` e configurável via `SANEAMENTO_LOG_DIR`):
 
 - **Linux / macOS (`cron`):** [`scripts/run_scheduled.sh`](./scripts/run_scheduled.sh) — resolve a raiz do repositório, completa o `PATH` com diretórios padrão (`docker`, `uv`, `make`), fecha a entrada padrão (`</dev/null`), executa `make run` e propaga o código de saída.
-- **Windows (Agendador de Tarefas):** [`scripts/run_scheduled.ps1`](./scripts/run_scheduled.ps1) — executa `make run` quando disponível ou, sem `make`, reproduz os mesmos passos do `Makefile` (cria `.env` se ausente, executa `docker compose --env-file .env up -d --wait postgres` e `uv run python -m saneamento`).
+- **Windows (Agendador de Tarefas):** [`scripts/run_scheduled.ps1`](./scripts/run_scheduled.ps1) — executa `make run` quando disponível ou, sem `make`, valida o `.env` e reproduz os passos de execução (`docker compose --env-file .env up -d --wait postgres` e `uv run python -m saneamento`).
 
 ### Linux / macOS (`cron`)
 
@@ -154,7 +154,7 @@ ls -lt logs/carga_*.log | head -n 1
 SHELL=/bin/bash
 PATH=/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin
 
-0 6 * * * /caminho/para/dados-saneamento/scripts/run_scheduled.sh
+0 6 * * * "/caminho/para/dados-saneamento/scripts/run_scheduled.sh"
 ```
 
 3. Instale com `crontab -e`, salve e confirme com `crontab -l`.
@@ -180,13 +180,13 @@ schtasks /Query /TN "DadosSaneamentoCarga" /V /FO LIST
 schtasks /Delete /TN "DadosSaneamentoCarga" /F
 ```
 
-> **Observações:** o XML utiliza `LogonType` `InteractiveToken` com `RunLevel` `LeastPrivilege` — ideal para ambientes locais com Docker Desktop iniciado na sessão do usuário. O `.env` deve existir na raiz do repositório antes da execução agendada.
+> **Observações:** o XML utiliza `LogonType` `InteractiveToken` com `RunLevel` `LeastPrivilege` — ideal para ambientes locais com Docker Desktop iniciado na sessão do usuário. O `.env` deve existir na raiz do repositório antes da execução agendada. Se o caminho do repositório contiver acentos, salve o XML em UTF-16 LE com `encoding="UTF-16"` antes de importar com `schtasks`.
 
 ### Logs e recuperação segura após falha
 
 - Cada execução gera um arquivo único `logs/carga_YYYYMMDD_HHMMSS_<pid>.log` contendo `[INICIO]`, toda a saída (`stdout` e `stderr`) e `[FIM] <timestamp> status=sucesso|falha exit_code=<n>`. Execuções seguintes nunca sobrescrevem logs anteriores.
 - Em caso de falha no meio da carga, a transação de `dw` + `quality.rejeitados` sofre rollback e a falha é preservada em `quality.log_cargas` (consultável em [`sql/kpis/11_historico_cargas.sql`](./sql/kpis/11_historico_cargas.sql)).
-- Ao reexecutar o script (manualmente ou no próximo agendamento) com as mesmas entradas, os arquivos já gravados em `raw/` são reaproveitados pelo hash SHA-256 e o `dw` e os rejeitados da última carga com `status = sucesso` são restaurados sem duplicação.
+- Ao reexecutar o script (manualmente ou no próximo agendamento) com as mesmas entradas no mesmo dia, os arquivos já gravados em `raw/<fonte>/data_carga=YYYY-MM-DD/` são reaproveitados pelo hash SHA-256; em um novo dia, uma nova partição diária é criada sem sobrescrever as anteriores. Em ambos os casos, o `dw` e os rejeitados da última carga com `status = sucesso` são restaurados sem duplicação.
 
 ---
 

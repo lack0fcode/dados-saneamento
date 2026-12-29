@@ -1,6 +1,7 @@
 import hashlib
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import xml.etree.ElementTree as ET
@@ -32,6 +33,21 @@ def _write_executable(path: Path, content: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(content, encoding="utf-8")
     path.chmod(0o755)
+
+
+def _executar_agendado(
+    cwd: Path,
+    env: dict[str, str],
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [str(RUN_SCHEDULED_SH)],
+        cwd=cwd,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
 
 
 def test_run_scheduled_sh_executes_make_run_non_interactively_and_logs_output(
@@ -67,15 +83,7 @@ echo "STDERR_LINE=aviso de execucao" >&2
         "HOME": str(tmp_path),
         "SANEAMENTO_LOG_DIR": str(log_dir),
     }
-    proc = subprocess.run(
-        [str(RUN_SCHEDULED_SH)],
-        cwd=tmp_path,
-        env=env,
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    proc = _executar_agendado(tmp_path, env)
 
     assert proc.returncode == 0, proc.stderr
     logs = sorted(log_dir.glob("carga_*.log"))
@@ -120,15 +128,7 @@ echo "segunda execucao ok"
         "SANEAMENTO_LOG_DIR": str(log_dir),
     }
 
-    first = subprocess.run(
-        [str(RUN_SCHEDULED_SH)],
-        cwd=tmp_path,
-        env=env,
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    first = _executar_agendado(tmp_path, env)
     assert first.returncode == 2
     logs_after_first = sorted(log_dir.glob("carga_*.log"))
     assert len(logs_after_first) == 1
@@ -137,15 +137,7 @@ echo "segunda execucao ok"
     assert "erro simulado na primeira execucao" in first_log_content
     assert "status=falha exit_code=2" in first_log_content
 
-    second = subprocess.run(
-        [str(RUN_SCHEDULED_SH)],
-        cwd=tmp_path,
-        env=env,
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    second = _executar_agendado(tmp_path, env)
     assert second.returncode == 0
     logs_after_second = sorted(log_dir.glob("carga_*.log"))
     assert len(logs_after_second) == 2
@@ -211,7 +203,7 @@ def test_crontab_example_has_valid_schedule_and_invokes_entrypoint() -> None:
             assert _validar_campo_cron(campo, minimo, maximo), (
                 f"Campo cron fora da faixa ({minimo}-{maximo}): {campo}"
             )
-        comando = partes[5]
+        comando = partes[5].strip().strip('"')
         assert comando.endswith("scripts/run_scheduled.sh")
 
 
@@ -219,13 +211,18 @@ def test_run_scheduled_ps1_reuses_make_run_with_fallback_and_logging() -> None:
     assert RUN_SCHEDULED_PS1.is_file()
     content = RUN_SCHEDULED_PS1.read_text(encoding="utf-8")
 
-    assert content.count("{") == content.count("}")
-    assert content.count("(") == content.count(")")
     assert "$PSScriptRoot" in content
     assert "SANEAMENTO_LOG_DIR" in content
+    assert "C:\\Program Files\\Docker\\Docker\\resources\\bin" in content
+    assert "Test-Path -Path '.env'" in content
+    assert "Copy-Item" not in content
     assert "make run" in content
+    assert "Get-Command docker" in content
+    assert "Get-Command uv" in content
     assert "docker compose --env-file .env up -d --wait postgres" in content
     assert "uv run python -m saneamento" in content
+    assert "$global:LASTEXITCODE = $null" in content
+    assert "$cmdOk = $?" in content
     assert "[INICIO]" in content
     assert "[FIM]" in content
     assert "exit $exitCode" in content
@@ -234,10 +231,11 @@ def test_run_scheduled_ps1_reuses_make_run_with_fallback_and_logging() -> None:
 
     pwsh = shutil.which("pwsh")
     if pwsh is not None:
+        ps1_escaped = str(RUN_SCHEDULED_PS1).replace("'", "''")
         parse_cmd = (
             "$tokens = $null; $errors = $null; "
             f"[System.Management.Automation.Language.Parser]::ParseFile("
-            f"'{RUN_SCHEDULED_PS1}', [ref]$tokens, [ref]$errors) | Out-Null; "
+            f"'{ps1_escaped}', [ref]$tokens, [ref]$errors) | Out-Null; "
             "if ($errors.Count -gt 0) { $errors | ForEach-Object { $_.Message }; exit 1 }"
         )
         proc = subprocess.run(
@@ -339,7 +337,7 @@ def test_scheduled_script_recovers_after_failure_without_duplicating_raw_or_dw(
         bin_dir / "docker",
         f"""#!/usr/bin/env bash
 unset POSTGRES_DB
-exec "{real_docker}" "$@"
+exec {shlex.quote(real_docker)} "$@"
 """,
     )
 
@@ -365,15 +363,7 @@ exec "{real_docker}" "$@"
         if optional_key in os.environ:
             env[optional_key] = os.environ[optional_key]
 
-    run1 = subprocess.run(
-        [str(RUN_SCHEDULED_SH)],
-        cwd=tmp_path,
-        env=env,
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    run1 = _executar_agendado(tmp_path, env)
     assert run1.returncode == 0, run1.stderr
     logs1 = sorted(log_dir.glob("carga_*.log"))
     assert len(logs1) == 1
@@ -386,15 +376,7 @@ exec "{real_docker}" "$@"
     assert _listar_status_cargas(db_settings) == ["sucesso"]
 
     with falha_injetada_rejeitados(db_settings, "chuva", "falha simulada no agendamento"):
-        run2 = subprocess.run(
-            [str(RUN_SCHEDULED_SH)],
-            cwd=tmp_path,
-            env=env,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        run2 = _executar_agendado(tmp_path, env)
     assert run2.returncode != 0
     logs2 = sorted(log_dir.glob("carga_*.log"))
     assert len(logs2) == 2
@@ -409,15 +391,7 @@ exec "{real_docker}" "$@"
     assert rej_after_2 == rej_after_1
     assert _listar_status_cargas(db_settings) == ["sucesso", "falha"]
 
-    run3 = subprocess.run(
-        [str(RUN_SCHEDULED_SH)],
-        cwd=tmp_path,
-        env=env,
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    run3 = _executar_agendado(tmp_path, env)
     assert run3.returncode == 0, run3.stderr
     logs3 = sorted(log_dir.glob("carga_*.log"))
     assert len(logs3) == 3
@@ -430,7 +404,3 @@ exec "{real_docker}" "$@"
     assert dw_after_3 == dw_after_1
     assert rej_after_3 == rej_after_1
     assert _listar_status_cargas(db_settings) == ["sucesso", "falha", "sucesso"]
-
-
-
-
