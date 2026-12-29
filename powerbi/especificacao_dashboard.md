@@ -30,7 +30,8 @@ Este documento contém tudo o que é necessário para montar o arquivo `.pbix` n
 
 1. No Power BI Desktop, acesse **Obter Dados → Mais... → Banco de dados → Banco de dados PostgreSQL**.
 2. Preencha os parâmetros de conexão:
-   - **Servidor:** `localhost:5433` (se o Power BI rodar em uma VM Windows acessando o Docker no host, substitua `localhost` pelo IP do host, mantendo a porta `5433` ou o valor de `POSTGRES_PORT` no `.env`).
+   - **Servidor:** `localhost:5433` (ou o valor de `POSTGRES_PORT` no `.env`).
+     - *Acesso a partir de VM Windows:* o [`docker-compose.yml`](../docker-compose.yml) expõe a porta exclusivamente em loopback (`127.0.0.1:${POSTGRES_PORT:-5433}:5432`). Para conectar uma VM Windows ao PostgreSQL do host, configure um **encaminhamento de porta/túnel SSH** (`ssh -L 5433:127.0.0.1:5433 <usuario>@<ip-do-host>` e mantenha `localhost:5433` no Power BI) ou ajuste temporariamente o mapeamento de porta no `docker-compose.yml` apenas em rede local confiável.
    - **Banco de dados:** `saneamento` (ou o valor de `POSTGRES_DB` no `.env`).
    - **Modo de Conectividade de Dados:** **Importar**.
 3. Na tela de credenciais, selecione **Banco de dados**:
@@ -205,15 +206,19 @@ IF (
     VAR AberturaAnterior =
         CALCULATE (
             MAX ( fato_ordem_servico[data_abertura] ),
-            ALL ( fato_ordem_servico ),
-            fato_ordem_servico[imovel_sk] = ImovelAtual,
-            fato_ordem_servico[servico_sk] = ServicoAtual,
-            fato_ordem_servico[status] <> "cancelada",
-            fato_ordem_servico[data_abertura] < AberturaAtual
-                || (
-                    fato_ordem_servico[data_abertura] = AberturaAtual
-                        && fato_ordem_servico[ordem_servico_id] < IdAtual
-                )
+            FILTER (
+                ALL ( fato_ordem_servico ),
+                fato_ordem_servico[imovel_sk] = ImovelAtual
+                    && fato_ordem_servico[servico_sk] = ServicoAtual
+                    && fato_ordem_servico[status] <> "cancelada"
+                    && (
+                        fato_ordem_servico[data_abertura] < AberturaAtual
+                            || (
+                                fato_ordem_servico[data_abertura] = AberturaAtual
+                                    && fato_ordem_servico[ordem_servico_id] < IdAtual
+                            )
+                    )
+            )
         )
     RETURN
         NOT ISBLANK ( AberturaAnterior )
@@ -242,6 +247,8 @@ RETURN
 ---
 
 ## 6. Medidas DAX Completas
+
+> **Convenção de formato:** Todas as cadeias de formato abaixo usam a sintaxe padrão de formato personalizado do Power BI (`0.00%`, `#,##0.00`, `#,##0`); a exibição final segue a localidade do relatório/sistema (ex.: `0,00%` em `pt-BR`).
 
 ### 6.1 Pasta `00 - Auxiliares`
 
@@ -327,7 +334,7 @@ OS Fora do Prazo =
 OS no Prazo (%) =
 DIVIDE ( [OS no Prazo], [OS Concluídas] )
 ```
-*Formato:* `0,00%` (em localidade `en-US`: `0.00%`).
+*Formato:* `0.00%`.
 
 > **Por que `DATEDIFF(..., SECOND)` e `SUMX`?**  
 > 1. `DATEDIFF(..., HOUR)` conta fronteiras inteiras de hora e distorce casos na borda do prazo (ex.: 24h01 vs 24h00). Usar segundos reproduz exatamente `EXTRACT(EPOCH FROM (os.data_conclusao - os.data_abertura)) <= (s.prazo_horas * 3600)` do PostgreSQL.  
@@ -431,7 +438,7 @@ CALCULATE (
 Reincidência (%) =
 DIVIDE ( COALESCE ( [OS Reincidentes], 0 ), [OS Não Canceladas] )
 ```
-*Formato:* `0,00%`.
+*Formato:* `0.00%`.
 
 ```dax
 Primeira Reincidência =
@@ -531,7 +538,7 @@ COALESCE (
 OS Vazamentos e Entupimentos =
 [OS Vazamentos] + [OS Entupimentos]
 ```
-*Formato:* `#,##0`.
+*Formato:* `#,##0`. *(Nota: como `OS Vazamentos` e `OS Entupimentos` fixam `dim_servico[nome]` diretamente no `CALCULATE`, o gráfico de **Vazamentos e Entupimentos** sempre exibe ambos os serviços, reproduzindo `08_vazamentos_entupimentos_bairro.sql` sem ser sobrescrito pelo segmentador `Serviço` da página.)*
 
 #### Chamados vs Chuva (História 5)
 *Conferência SQL:* [`sql/kpis/09_chamados_vs_chuva.sql`](../sql/kpis/09_chamados_vs_chuva.sql).  
@@ -621,7 +628,7 @@ DIVIDE (
     [Registros Recebidos (Última Sucesso)]
 )
 ```
-*Formato:* `0,00%`.
+*Formato:* `0.00%`.
 
 ```dax
 Qtd Rejeitados (Última Sucesso) =
@@ -680,10 +687,16 @@ COALESCE ( SUM ( log_cargas_fontes[rejeitados] ), 0 )
 *Formato:* `#,##0`.
 
 ```dax
+Qtd Fontes (Histórico) =
+COALESCE ( COUNTROWS ( log_cargas_fontes ), 0 )
+```
+*Formato:* `#,##0`.
+
+```dax
 Taxa de Rejeição (Histórico %) =
 DIVIDE ( [Rejeitados (Histórico)], [Recebidos (Histórico)] )
 ```
-*Formato:* `0,00%`.
+*Formato:* `0.00%`.
 
 ---
 
@@ -742,8 +755,9 @@ DIVIDE ( [Rejeitados (Histórico)], [Recebidos (Histórico)] )
   - **Gráfico de barras empilhadas — Vazamentos e entupimentos por bairro (História 3):**
     - Eixo Y: `dim_imovel[bairro]` (ordenado por `OS Vazamentos e Entupimentos` decrescente).
     - Valores: `OS Vazamentos` e `OS Entupimentos`.
+    - Interação: desative a interação do segmentador `Serviço` sobre este visual em *Editar Interações* (as medidas já fixam `Vazamento` e `Entupimento`, espelhando `08_vazamentos_entupimentos_bairro.sql`).
   - **Tabela — Imóveis com Reincidência (História 4):**
-    - Colunas: `dim_imovel[imovel_id]`, `dim_imovel[bairro]`, `dim_imovel[categoria]`, `dim_imovel[status]`, `dim_servico[nome]`, `OS Reincidentes`, `Primeira Reincidência`, `Última Reincidência`.
+    - Colunas: `dim_imovel[imovel_id]`, `dim_imovel[bairro]`, `dim_imovel[categoria]`, `dim_imovel[status]`, `dim_servico[servico_id]`, `dim_servico[nome]`, `OS Reincidentes`, `Primeira Reincidência`, `Última Reincidência`.
     - Filtro em nível de visual: `OS Reincidentes` **é maior que 0**.
     - Ordenação padrão: `OS Reincidentes` decrescente, depois `Última Reincidência` decrescente.
   - **Gráfico de colunas empilhadas e linhas — Chamados vs volume de chuva (História 5):**
@@ -759,8 +773,10 @@ DIVIDE ( [Rejeitados (Histórico)], [Recebidos (Histórico)] )
 **Objetivo:** permitir que o analista audite os registros rejeitados da última carga bem-sucedida e acompanhe todo o histórico de execuções (incluindo falhas).
 
 - **Barra de filtros (topo):**
-  - Fonte (`log_cargas_fontes[fonte]` e `rejeitados[fonte]`, ou filtros independentes por visual com rótulo claro)
-  - Motivo (`rejeitados[motivo]`)
+  - **Fonte (Resumo por fonte):** `log_cargas_fontes[fonte]` *(filtra a matriz KPI 6 e os cartões da última carga com `status = "sucesso"`)*
+  - **Fonte (Detalhe de rejeitados):** `rejeitados[fonte]` *(filtra o gráfico por motivo e a tabela de rejeitados)*
+  - **Motivo:** `rejeitados[motivo]` *(filtra apenas os visuais da tabela `rejeitados`)*
+  - *Por que dois segmentadores de `Fonte`?* Como `log_cargas_fontes` e `rejeitados` são ambas pontas `*` de `log_cargas` (sem uma tabela `dim_fonte` compartilhada), um único segmentador não filtra as duas simultaneamente. Caso prefira um filtro único, crie uma pequena dimensão `dim_fonte` conectada (1:*) a ambas.
   - *Importante:* **não sincronizar** segmentadores de data do `dw` nesta página.
 - **Faixa de cartões:**
   1. `Taxa de Rejeição (%)` *(última carga com `status = "sucesso"`)*
@@ -782,7 +798,7 @@ DIVIDE ( [Rejeitados (Histórico)], [Recebidos (Histórico)] )
     - Filtro de visual: `rejeitados[eh_ultima_carga_sucesso]` é `TRUE`.
     - Ordenação padrão: `fonte` ascendente, `motivo` ascendente.
   - **Tabela — Histórico de cargas (História 7):**
-    - Colunas: `log_cargas[carga_id]`, `log_cargas[data_carga]`, `log_cargas[status]`, `log_cargas[iniciada_em]`, `log_cargas[finalizada_em]`, `Duração da Carga (s)`, `Recebidos (Histórico)`, `Aceitos (Histórico)`, `Rejeitados (Histórico)`, `Taxa de Rejeição (Histórico %)`, `log_cargas[mensagem_erro]`.
+    - Colunas: `log_cargas[carga_id]`, `log_cargas[data_carga]`, `log_cargas[status]`, `log_cargas[iniciada_em]`, `log_cargas[finalizada_em]`, `Duração da Carga (s)`, `Qtd Fontes (Histórico)`, `Recebidos (Histórico)`, `Aceitos (Histórico)`, `Rejeitados (Histórico)`, `Taxa de Rejeição (Histórico %)`, `log_cargas[mensagem_erro]`.
     - Sem filtro de `status` (deve exibir `sucesso` e `falha`).
     - Ordenação padrão: `carga_id` decrescente.
 

@@ -86,7 +86,7 @@ uv sync
 | `POSTGRES_PASSWORD` | `saneamento_dev` | Senha do usuário administrador (troque no `.env`) |
 | `PBI_READER_USER` | `pbi_reader` | Usuário somente leitura de BI (`dw` e `quality`) |
 | `PBI_READER_PASSWORD` | `pbi_reader_dev` | Senha do usuário `pbi_reader` (troque no `.env`) |
-| `HMAC_SECRET_KEY` | `troque-esta-chave-secreta-local` | **Obrigatória.** Chave secreta HMAC-SHA256 para pseudonimização do CPF no `staging` |
+| `HMAC_SECRET_KEY` | — *(placeholder no `.env.example`, sem default no código)* | **Obrigatória.** Chave secreta HMAC-SHA256 para pseudonimização do CPF no `staging` |
 | `DATA_INPUT_DIR` | `data/input` | Diretório onde o gerador grava CSV/JSON/XLSX fictícios |
 | `RAW_DIR` | `raw` | Diretório da camada `raw` (Parquet endereçado por hash) |
 | `CHUVA_MODO` | `offline` | `offline` lê a fixture local; `api` consulta a API Open-Meteo |
@@ -145,7 +145,7 @@ docker compose --env-file .env up -d --wait postgres
 uv run pytest
 ```
 
-A suíte de testes usa um banco isolado (`saneamento_test`, criado automaticamente) e **não altera** os dados carregados em `saneamento`. Os testes validam:
+A suíte de testes usa um banco isolado (`<POSTGRES_DB>_test`, ou `saneamento_test` com o padrão) e **não altera** os dados carregados em `saneamento`. Os testes validam:
 - determinismo e regras do gerador de dados;
 - imutabilidade e endereçamento por hash da camada `raw/`;
 - pseudonimização HMAC-SHA256;
@@ -170,7 +170,7 @@ Todas as consultas abaixo podem ser executadas diretamente pelo usuário somente
 |---|---|---|---|
 | [`01_os_no_prazo_mensal.sql`](./sql/kpis/01_os_no_prazo_mensal.sql) | KPI 1 / História 1 | OS concluídas no prazo (horas corridas) ÷ OS concluídas por mês | — |
 | [`02_tempo_medio_atendimento_servico.sql`](./sql/kpis/02_tempo_medio_atendimento_servico.sql) | KPI 2 / História 2 | Média de horas corridas entre abertura e conclusão por **Serviço** | — |
-| [`03_backlog_ordens_servico.sql`](./sql/kpis/03_backlog_ordens_servico.sql) | KPI 3 | OS `aberta` ou `em_andamento` até a data de referência | `saneamento.data_referencia` (`'YYYY-MM-DD'`; padrão: última carga com `sucesso`) |
+| [`03_backlog_ordens_servico.sql`](./sql/kpis/03_backlog_ordens_servico.sql) | KPI 3 | OS `aberta` ou `em_andamento` até a data de referência | `saneamento.data_referencia` (`'YYYY-MM-DD'`; padrão: `data_carga` da última carga `sucesso` ou `CURRENT_DATE`) |
 | [`04_reincidencia.sql`](./sql/kpis/04_reincidencia.sql) | KPI 4 | OS não canceladas com outra do mesmo **Serviço** e **Imóvel** nos 30 dias anteriores | — |
 | [`05_imoveis_reincidencia.sql`](./sql/kpis/05_imoveis_reincidencia.sql) | História 4 | Listagem de **Imóveis** com **Reincidência** (exclui `cancelada`) | — |
 | [`06_reclamacoes_por_mil_imoveis.sql`](./sql/kpis/06_reclamacoes_por_mil_imoveis.sql) | KPI 5 | **Reclamações** ÷ **Imóveis** ativos × 1.000 por bairro | — |
@@ -182,10 +182,25 @@ Todas as consultas abaixo podem ser executadas diretamente pelo usuário somente
 
 ### Executar uma consulta específica como `pbi_reader`
 
+*Bash / Zsh (em `sh` estrito, substitua `source .env` por `. ./.env`):*
+
 ```bash
 set -a && source .env && set +a
 docker compose --env-file .env exec -T -e PGPASSWORD="${PBI_READER_PASSWORD:-pbi_reader_dev}" postgres \
   psql -U "${PBI_READER_USER:-pbi_reader}" -d "${POSTGRES_DB:-saneamento}" -f - < sql/kpis/01_os_no_prazo_mensal.sql
+```
+
+*PowerShell (Windows):*
+
+```powershell
+Get-Content .env | Where-Object { $_ -match '=' -and $_ -notmatch '^\s*#' } | ForEach-Object {
+  $k, $v = $_ -split '=', 2; Set-Item -Path "Env:$k" -Value $v
+}
+$pbiUser = if ($env:PBI_READER_USER) { $env:PBI_READER_USER } else { 'pbi_reader' }
+$pbiPass = if ($env:PBI_READER_PASSWORD) { $env:PBI_READER_PASSWORD } else { 'pbi_reader_dev' }
+$pgDb    = if ($env:POSTGRES_DB) { $env:POSTGRES_DB } else { 'saneamento' }
+Get-Content sql/kpis/01_os_no_prazo_mensal.sql -Raw |
+  docker compose --env-file .env exec -T -e PGPASSWORD=$pbiPass postgres psql -U $pbiUser -d $pgDb -f -
 ```
 
 ### Executar todas as 11 consultas em sequência
@@ -225,7 +240,7 @@ set -a && source .env && set +a
 
 O projeto entrega a especificação completa para montagem do arquivo `.pbix` em Windows/VM no documento [`powerbi/especificacao_dashboard.md`](./powerbi/especificacao_dashboard.md):
 
-- **Conexão:** PostgreSQL em modo **Import**, servidor `localhost:5433` (ou `<IP_HOST>:5433` a partir de VM Windows), banco `saneamento`, usuário `pbi_reader` e senha `PBI_READER_PASSWORD` do `.env`.
+- **Conexão:** PostgreSQL em modo **Import**, servidor `localhost:5433`, banco `saneamento`, usuário `pbi_reader` e senha `PBI_READER_PASSWORD` do `.env`. Como o [`docker-compose.yml`](./docker-compose.yml) expõe a porta apenas em loopback (`127.0.0.1:5433`), ao rodar o Power BI em uma VM Windows utilize encaminhamento de porta/túnel SSH (`ssh -L 5433:127.0.0.1:5433 <usuario>@<ip-do-host>`).
 - **Schemas acessíveis:** `dw` (modelo estrela) e `quality` (rejeitados e logs).
 - **3 páginas especificadas:**
   1. **Gerencial:** **OS** no prazo mensal, tempo médio por **Serviço**, **Backlog**, **Reincidência** e **Reclamações** por mil **Imóveis** ativos.
