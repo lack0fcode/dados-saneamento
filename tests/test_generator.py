@@ -2,11 +2,23 @@ import csv
 import json
 import math
 from collections import Counter
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
+import openpyxl
+
 from saneamento.chuva import extrair_registros_chuva, ler_chuva_fixture
-from saneamento.generator import CHAMADOS_COLUNAS, gerar_chamados, gerar_faturas, gerar_imoveis
+from saneamento.generator import (
+    CHAMADOS_COLUNAS,
+    ORDENS_SERVICO_COLUNAS,
+    ORDENS_SERVICO_SHEET,
+    SERVICOS_COLUNAS,
+    SERVICOS_SHEET,
+    gerar_chamados,
+    gerar_faturas,
+    gerar_imoveis,
+    gerar_ordens_servico,
+)
 from tests.helpers import pearson
 
 FIXTURE_CHUVA_PATH = (
@@ -388,3 +400,263 @@ def test_gerar_chamados_ignores_overflow_and_non_finite_rain_values(tmp_path: Pa
     # Valores inválidos (NaN, negativo, infinito, overflow >= 1_000_000) caem no baseline (1..2)
     for dt_invalida in ("2026-12-24", "2026-12-25", "2026-12-26", "2026-12-27", "2026-12-28"):
         assert 1 <= reclamacoes_validas_por_dia[dt_invalida] <= 2
+
+
+def test_gerar_ordens_servico_is_deterministic_with_fixed_seed(tmp_path: Path) -> None:
+    ref_date = date(2026, 12, 29)
+    imoveis_csv = gerar_imoveis(tmp_path / "imoveis.csv", ref_date, seed=42)
+    registros_chuva = extrair_registros_chuva(ler_chuva_fixture(FIXTURE_CHUVA_PATH))
+    chamados_json = gerar_chamados(
+        tmp_path / "chamados.json", imoveis_csv, registros_chuva, ref_date, seed=42
+    )
+
+    first = gerar_ordens_servico(
+        tmp_path / "os_a.xlsx",
+        imoveis_csv,
+        chamados_json,
+        registros_chuva,
+        ref_date,
+        seed=42,
+    )
+    second = gerar_ordens_servico(
+        tmp_path / "os_b.xlsx",
+        imoveis_csv,
+        chamados_json,
+        registros_chuva,
+        ref_date,
+        seed=42,
+    )
+
+    assert first.read_bytes() == second.read_bytes()
+
+
+def test_gerar_ordens_servico_produces_expected_volume_patterns_and_four_error_classes(
+    tmp_path: Path,
+) -> None:
+    ref_date = date(2026, 12, 29)
+    imoveis_csv = gerar_imoveis(tmp_path / "imoveis.csv", ref_date, seed=42)
+    registros_chuva = extrair_registros_chuva(ler_chuva_fixture(FIXTURE_CHUVA_PATH))
+    chamados_json = gerar_chamados(
+        tmp_path / "chamados.json", imoveis_csv, registros_chuva, ref_date, seed=42
+    )
+    output = gerar_ordens_servico(
+        tmp_path / "ordens_servico.xlsx",
+        imoveis_csv,
+        chamados_json,
+        registros_chuva,
+        ref_date,
+        seed=42,
+    )
+
+    with imoveis_csv.open(encoding="utf-8", newline="") as handle:
+        imoveis_rows = list(csv.DictReader(handle))
+    valid_imovel_ids = {
+        r["imovel_id"]
+        for r in imoveis_rows
+        if r["imovel_id"]
+        and r["bairro"]
+        and r["categoria"] in {"residencial", "comercial", "industrial", "publico"}
+        and r["status"] in {"ativo", "inativo"}
+        and r["data_cadastro"]
+        and not r["imovel_id"].startswith("IMV-ERR-")
+    }
+    chamados_rows = json.loads(chamados_json.read_text(encoding="utf-8"))
+    valid_chamado_ids = {
+        r["chamado_id"]
+        for r in chamados_rows
+        if r["chamado_id"]
+        and r["imovel_id"] in valid_imovel_ids
+        and r["tipo"] in {"solicitação", "informação", "reclamação"}
+        and r["data_abertura"]
+        and not r["chamado_id"].startswith("CHM-ERR-")
+    }
+
+    wb = openpyxl.load_workbook(output, read_only=True, data_only=True)
+    try:
+        assert SERVICOS_SHEET in wb.sheetnames
+        assert ORDENS_SERVICO_SHEET in wb.sheetnames
+
+        servicos_sheet_rows = list(wb[SERVICOS_SHEET].iter_rows(values_only=True))
+        assert tuple(servicos_sheet_rows[0]) == SERVICOS_COLUNAS
+        servicos = [
+            {
+                col: ("" if val is None else str(val))
+                for col, val in zip(SERVICOS_COLUNAS, row, strict=True)
+            }
+            for row in servicos_sheet_rows[1:]
+        ]
+        assert len(servicos) == 5
+        assert {s["nome"] for s in servicos} == {
+            "Vazamento",
+            "Entupimento",
+            "Manutenção de rede",
+            "Ligação de esgoto",
+            "Inspeção",
+        }
+        prazo_por_servico = {s["servico_id"]: int(s["prazo_horas"]) for s in servicos}
+        assert all(p > 0 for p in prazo_por_servico.values())
+
+        os_sheet_rows = list(wb[ORDENS_SERVICO_SHEET].iter_rows(values_only=True))
+        assert tuple(os_sheet_rows[0]) == ORDENS_SERVICO_COLUNAS
+        assert set(ORDENS_SERVICO_COLUNAS).isdisjoint(
+            {
+                "nome_titular",
+                "cpf_titular",
+                "cpf_hmac",
+                "endereco_completo",
+                "nome_solicitante",
+                "cpf_solicitante",
+            }
+        )
+        rows = [
+            {
+                col: ("" if val is None else str(val))
+                for col, val in zip(ORDENS_SERVICO_COLUNAS, row, strict=True)
+            }
+            for row in os_sheet_rows[1:]
+        ]
+    finally:
+        wb.close()
+
+    # Volume ~3.000 OS
+    assert 2700 <= len(rows) <= 3500
+
+    valid_rows: list[dict[str, str]] = []
+    seen_ids: set[str] = set()
+    for r in rows:
+        oid = r["ordem_servico_id"]
+        if not oid or oid.startswith("OS-ERR-") or oid in seen_ids:
+            continue
+        seen_ids.add(oid)
+        valid_rows.append(r)
+
+    # Cobertura de 12 meses, todos os 5 serviços e todos os 4 status
+    valid_months = {r["data_abertura"][:7] for r in valid_rows}
+    assert len(valid_months) >= 12
+    assert {r["servico_id"] for r in valid_rows} == set(prazo_por_servico.keys())
+    statuses = {r["status"] for r in valid_rows}
+    assert statuses == {"aberta", "em_andamento", "concluida", "cancelada"}
+
+    # Backlog e canceladas
+    assert sum(1 for r in valid_rows if r["status"] in {"aberta", "em_andamento"}) > 0
+    assert sum(1 for r in valid_rows if r["status"] == "cancelada") > 0
+
+    # OS concluídas no prazo e fora do prazo
+    no_prazo = 0
+    fora_prazo = 0
+    for r in valid_rows:
+        if r["status"] != "concluida":
+            continue
+        ts_ab = datetime.fromisoformat(r["data_abertura"])
+        ts_conc = datetime.fromisoformat(r["data_conclusao"])
+        horas = (ts_conc - ts_ab).total_seconds() / 3600.0
+        if horas <= prazo_por_servico[r["servico_id"]]:
+            no_prazo += 1
+        else:
+            fora_prazo += 1
+    assert no_prazo > 0 and fora_prazo > 0
+
+    # OS com vínculo a Chamado válido e abertas diretamente
+    com_chamado = [r for r in valid_rows if r["chamado_id"]]
+    sem_chamado = [r for r in valid_rows if not r["chamado_id"]]
+    assert len(com_chamado) > 0 and len(sem_chamado) > 0
+    assert all(r["chamado_id"] in valid_chamado_ids for r in com_chamado)
+
+    # Reincidência em até 30 dias corridos (apenas OS não canceladas)
+    aberturas_por_chave: dict[tuple[str, str], list[date]] = {}
+    for r in valid_rows:
+        if r["status"] == "cancelada":
+            continue
+        chave = (r["imovel_id"], r["servico_id"])
+        aberturas_por_chave.setdefault(chave, []).append(
+            datetime.fromisoformat(r["data_abertura"]).date()
+        )
+    reincidentes = 0
+    for datas in aberturas_por_chave.values():
+        datas.sort()
+        for prev, curr in zip(datas, datas[1:], strict=False):
+            if 0 <= (curr - prev).days <= 30:
+                reincidentes += 1
+    assert reincidentes > 0
+
+    # Correlação de vazamentos/entupimentos com chuva
+    chuva_por_dia: dict[date, float] = {}
+    for ch in registros_chuva:
+        dt_txt = ch["data_medicao"]
+        prec_txt = ch["precipitacao_mm"]
+        if len(dt_txt) != 10 or not prec_txt:
+            continue
+        try:
+            dt = date.fromisoformat(dt_txt)
+            prec = float(prec_txt)
+        except ValueError:
+            continue
+        if dt <= ref_date and math.isfinite(prec) and prec >= 0 and dt not in chuva_por_dia:
+            chuva_por_dia[dt] = prec
+
+    vaz_ent_por_dia: Counter[date] = Counter()
+    for r in valid_rows:
+        if r["servico_id"] in {"SRV-001", "SRV-002"}:
+            vaz_ent_por_dia[datetime.fromisoformat(r["data_abertura"]).date()] += 1
+
+    dias = sorted(chuva_por_dia)
+    xs = [chuva_por_dia[d] for d in dias]
+    ys = [float(vaz_ent_por_dia[d]) for d in dias]
+    dry = [vaz_ent_por_dia[d] for d in dias if chuva_por_dia[d] == 0.0]
+    heavy = [vaz_ent_por_dia[d] for d in dias if chuva_por_dia[d] >= 20.0]
+    assert len(dry) > 0 and len(heavy) > 0
+    assert (sum(heavy) / len(heavy)) >= 3.0 * (sum(dry) / len(dry))
+    assert pearson(xs, ys) > 0.65
+
+    # Erros propositais das 4 classes
+    non_empty_ids = [r["ordem_servico_id"] for r in rows if r["ordem_servico_id"]]
+    assert len(non_empty_ids) - len(set(non_empty_ids)) == 3
+
+    missing_required = [
+        r
+        for r in rows
+        if not r["ordem_servico_id"]
+        or not r["imovel_id"]
+        or not r["servico_id"]
+        or not r["data_abertura"]
+    ]
+    assert len(missing_required) == 4
+
+    incoherent = 0
+    for r in rows:
+        if (
+            not r["ordem_servico_id"]
+            or not r["imovel_id"]
+            or not r["servico_id"]
+            or not r["data_abertura"]
+        ):
+            continue
+        try:
+            dt_ab = datetime.fromisoformat(r["data_abertura"])
+        except ValueError:
+            incoherent += 1
+            continue
+        if dt_ab.date() > ref_date:
+            incoherent += 1
+            continue
+        if r["data_conclusao"]:
+            try:
+                dt_conc = datetime.fromisoformat(r["data_conclusao"])
+            except ValueError:
+                incoherent += 1
+                continue
+            if dt_conc < dt_ab or dt_conc.date() > ref_date or r["status"] != "concluida":
+                incoherent += 1
+    assert incoherent == 4
+
+    missing_fk = [
+        r
+        for r in rows
+        if r["ordem_servico_id"].startswith("OS-ERR-FK-")
+        and (
+            r["imovel_id"] not in valid_imovel_ids
+            or r["servico_id"] not in prazo_por_servico
+            or (r["chamado_id"] and r["chamado_id"] not in valid_chamado_ids)
+        )
+    ]
+    assert len(missing_fk) == 5

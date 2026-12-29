@@ -18,7 +18,14 @@ def test_executar_carga_chamados_end_to_end(db_settings: Settings) -> None:
     chamados = resultado.fontes["chamados"]
 
     assert resultado.status == "sucesso"
-    assert set(resultado.fontes.keys()) == {"imoveis", "faturas", "chamados", "chuva"}
+    assert set(resultado.fontes.keys()) == {
+        "imoveis",
+        "servicos",
+        "faturas",
+        "chamados",
+        "ordens_servico",
+        "chuva",
+    }
     assert chamados.fonte == "chamados"
     assert chamados.recebidos == chamados.aceitos + chamados.rejeitados
     assert chamados.rejeitados == 14

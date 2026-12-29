@@ -1,8 +1,9 @@
 import hashlib
 import json
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
+import openpyxl
 import pyarrow.parquet as pq
 import pytest
 
@@ -10,6 +11,7 @@ from saneamento.raw import (
     gravar_raw_json_parquet,
     gravar_raw_parquet,
     gravar_raw_registros_parquet,
+    gravar_raw_xlsx_parquet,
 )
 
 
@@ -225,3 +227,147 @@ def test_gravar_raw_json_parquet_rejects_invalid_root_or_item(tmp_path: Path) ->
     bad_item.write_text(json.dumps(["nao-eh-objeto"]), encoding="utf-8")
     with pytest.raises(ValueError, match="objeto JSON"):
         gravar_raw_json_parquet("chamados", bad_item, colunas, raw_dir, load_date)
+
+
+def test_gravar_raw_xlsx_parquet_writes_hash_addressed_partition_and_reuses(
+    tmp_path: Path,
+) -> None:
+    raw_dir = tmp_path / "raw"
+    load_date = date(2026, 12, 29)
+    colunas = (
+        "ordem_servico_id",
+        "codigo_texto",
+        "data_invalida",
+        "data_hora",
+        "data_simples",
+        "opcional",
+        "prazo_horas",
+    )
+    source = tmp_path / "ordens_servico.xlsx"
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    assert ws is not None
+    ws.title = "ordens_servico"
+    ws.append(list(colunas))
+    ws.append(
+        [
+            "OS-000001",
+            "00123",
+            "2026-02-30 10:00:00",
+            datetime(2026, 12, 29, 8, 30, 0),
+            date(2026, 12, 29),
+            None,
+            24,
+        ]
+    )
+    wb.save(source)
+
+    expected_hash = hashlib.sha256(source.read_bytes()).hexdigest()
+    first = gravar_raw_xlsx_parquet(
+        "ordens_servico",
+        source,
+        "ordens_servico",
+        colunas,
+        raw_dir,
+        load_date,
+    )
+    expected_path = (
+        raw_dir / "ordens_servico" / "data_carga=2026-12-29" / f"{expected_hash}.parquet"
+    )
+    assert first.caminho == expected_path
+    assert first.hash_sha256 == expected_hash
+    assert first.fonte == "ordens_servico"
+    assert first.data_carga == load_date
+    assert expected_path.exists()
+
+    assert pq.read_table(expected_path).to_pylist() == [
+        {
+            "ordem_servico_id": "OS-000001",
+            "codigo_texto": "00123",
+            "data_invalida": "2026-02-30 10:00:00",
+            "data_hora": "2026-12-29 08:30:00",
+            # openpyxl lê células de data do Excel como datetime à meia-noite
+            "data_simples": "2026-12-29 00:00:00",
+            "opcional": "",
+            "prazo_horas": "24",
+        }
+    ]
+
+    stat_before = first.caminho.stat()
+    second = gravar_raw_xlsx_parquet(
+        "ordens_servico",
+        source,
+        "ordens_servico",
+        colunas,
+        raw_dir,
+        load_date,
+    )
+    stat_after = second.caminho.stat()
+    assert second.caminho == first.caminho
+    assert stat_after.st_ino == stat_before.st_ino
+    assert stat_after.st_mtime_ns == stat_before.st_mtime_ns
+
+    # Modificar o .xlsx no mesmo dia gera novo arquivo sem remover o anterior
+    ws.append(
+        [
+            "OS-000002",
+            "00456",
+            "",
+            datetime(2026, 12, 29, 9, 0, 0),
+            date(2026, 12, 29),
+            "vinculo",
+            48,
+        ]
+    )
+    wb.save(source)
+    third = gravar_raw_xlsx_parquet(
+        "ordens_servico",
+        source,
+        "ordens_servico",
+        colunas,
+        raw_dir,
+        load_date,
+    )
+    partition = raw_dir / "ordens_servico" / "data_carga=2026-12-29"
+    assert third.caminho != first.caminho
+    assert first.caminho.exists()
+    assert third.caminho.exists()
+    assert len(list(partition.glob("*.parquet"))) == 2
+
+
+def test_gravar_raw_xlsx_parquet_rejects_missing_sheet_or_empty_header(
+    tmp_path: Path,
+) -> None:
+    raw_dir = tmp_path / "raw"
+    load_date = date(2026, 12, 29)
+    colunas = ("servico_id", "nome", "prazo_horas")
+
+    missing_sheet = tmp_path / "missing_sheet.xlsx"
+    wb = openpyxl.Workbook()
+    wb.save(missing_sheet)
+    with pytest.raises(ValueError, match="Aba .* não encontrada"):
+        gravar_raw_xlsx_parquet(
+            "servicos",
+            missing_sheet,
+            "servicos",
+            colunas,
+            raw_dir,
+            load_date,
+        )
+
+    empty_header = tmp_path / "empty_header.xlsx"
+    wb2 = openpyxl.Workbook()
+    ws2 = wb2.active
+    assert ws2 is not None
+    ws2.title = "servicos"
+    wb2.save(empty_header)
+    with pytest.raises(ValueError, match="sem cabeçalho"):
+        gravar_raw_xlsx_parquet(
+            "servicos",
+            empty_header,
+            "servicos",
+            colunas,
+            raw_dir,
+            load_date,
+        )

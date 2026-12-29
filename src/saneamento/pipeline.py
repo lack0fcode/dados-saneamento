@@ -15,11 +15,22 @@ from saneamento.chuva import (
 )
 from saneamento.config import Settings
 from saneamento.crypto import pseudonimizar_cpf
-from saneamento.generator import CHAMADOS_COLUNAS, gerar_chamados, gerar_faturas, gerar_imoveis
+from saneamento.generator import (
+    CHAMADOS_COLUNAS,
+    ORDENS_SERVICO_COLUNAS,
+    ORDENS_SERVICO_SHEET,
+    SERVICOS_COLUNAS,
+    SERVICOS_SHEET,
+    gerar_chamados,
+    gerar_faturas,
+    gerar_imoveis,
+    gerar_ordens_servico,
+)
 from saneamento.raw import (
     gravar_raw_json_parquet,
     gravar_raw_parquet,
     gravar_raw_registros_parquet,
+    gravar_raw_xlsx_parquet,
 )
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -29,6 +40,8 @@ TRANSFORM_IMOVEIS_SQL_PATH = SQL_DIR / "002_transform_imoveis.sql"
 TRANSFORM_FATURAS_SQL_PATH = SQL_DIR / "003_transform_faturas.sql"
 TRANSFORM_CHUVA_SQL_PATH = SQL_DIR / "004_transform_chuva.sql"
 TRANSFORM_CHAMADOS_SQL_PATH = SQL_DIR / "005_transform_chamados.sql"
+TRANSFORM_SERVICOS_SQL_PATH = SQL_DIR / "006_transform_servicos.sql"
+TRANSFORM_ORDENS_SERVICO_SQL_PATH = SQL_DIR / "007_transform_ordens_servico.sql"
 
 
 @dataclass(frozen=True)
@@ -223,6 +236,40 @@ def _ler_linhas_staging_chuva(parquet_path: Path) -> list[tuple[object, ...]]:
     return linhas
 
 
+def _ler_linhas_staging_servicos(parquet_path: Path) -> list[tuple[object, ...]]:
+    table = pq.read_table(parquet_path)
+    linhas: list[tuple[object, ...]] = []
+    for indice, registro in enumerate(table.to_pylist(), start=1):
+        linhas.append(
+            (
+                indice,
+                registro.get("servico_id"),
+                registro.get("nome"),
+                registro.get("prazo_horas"),
+            )
+        )
+    return linhas
+
+
+def _ler_linhas_staging_ordens_servico(parquet_path: Path) -> list[tuple[object, ...]]:
+    table = pq.read_table(parquet_path)
+    linhas: list[tuple[object, ...]] = []
+    for indice, registro in enumerate(table.to_pylist(), start=1):
+        linhas.append(
+            (
+                indice,
+                registro.get("ordem_servico_id"),
+                registro.get("imovel_id"),
+                registro.get("servico_id"),
+                registro.get("chamado_id"),
+                registro.get("status"),
+                registro.get("data_abertura"),
+                registro.get("data_conclusao"),
+            )
+        )
+    return linhas
+
+
 def _obter_contagens_fonte(
     cur: psycopg.Cursor[tuple[object, ...]],
     carga_id: int,
@@ -266,6 +313,7 @@ def executar_carga(
     data_carga: date | None = None,
     input_imoveis_csv: Path | None = None,
     input_chamados_json: Path | None = None,
+    input_ordens_servico_xlsx: Path | None = None,
     chuva_fixture_path: Path | None = None,
     chuva_fetcher: Callable[[str], bytes] | None = None,
     seed: int = 42,
@@ -281,8 +329,10 @@ def executar_carga(
     data_execucao = data_carga or date.today()
     _aplicar_schema(settings)
     transform_imoveis_sql = TRANSFORM_IMOVEIS_SQL_PATH.read_text(encoding="utf-8")
+    transform_servicos_sql = TRANSFORM_SERVICOS_SQL_PATH.read_text(encoding="utf-8")
     transform_faturas_sql = TRANSFORM_FATURAS_SQL_PATH.read_text(encoding="utf-8")
     transform_chamados_sql = TRANSFORM_CHAMADOS_SQL_PATH.read_text(encoding="utf-8")
+    transform_ordens_servico_sql = TRANSFORM_ORDENS_SERVICO_SQL_PATH.read_text(encoding="utf-8")
     transform_chuva_sql = TRANSFORM_CHUVA_SQL_PATH.read_text(encoding="utf-8")
 
     with psycopg.connect(settings.dsn, autocommit=True) as log_conn:
@@ -320,9 +370,29 @@ def executar_carga(
                     seed=seed,
                 )
             )
+            ordens_servico_xlsx_path = (
+                input_ordens_servico_xlsx
+                if input_ordens_servico_xlsx is not None
+                else gerar_ordens_servico(
+                    settings.data_input_dir / "ordens_servico.xlsx",
+                    imoveis_csv_path,
+                    chamados_json_path,
+                    registros_chuva,
+                    data_execucao,
+                    seed=seed,
+                )
+            )
 
             imoveis_artifact = gravar_raw_parquet(
                 "imoveis", imoveis_csv_path, settings.raw_dir, data_execucao
+            )
+            servicos_artifact = gravar_raw_xlsx_parquet(
+                "servicos",
+                ordens_servico_xlsx_path,
+                SERVICOS_SHEET,
+                SERVICOS_COLUNAS,
+                settings.raw_dir,
+                data_execucao,
             )
             faturas_artifact = gravar_raw_parquet(
                 "faturas", faturas_csv_path, settings.raw_dir, data_execucao
@@ -331,6 +401,14 @@ def executar_carga(
                 "chamados",
                 chamados_json_path,
                 CHAMADOS_COLUNAS,
+                settings.raw_dir,
+                data_execucao,
+            )
+            ordens_servico_artifact = gravar_raw_xlsx_parquet(
+                "ordens_servico",
+                ordens_servico_xlsx_path,
+                ORDENS_SERVICO_SHEET,
+                ORDENS_SERVICO_COLUNAS,
                 settings.raw_dir,
                 data_execucao,
             )
@@ -347,18 +425,22 @@ def executar_carga(
                 imoveis_artifact.caminho,
                 settings.hmac_secret_key,
             )
+            linhas_servicos = _ler_linhas_staging_servicos(servicos_artifact.caminho)
             linhas_faturas = _ler_linhas_staging_faturas(faturas_artifact.caminho)
             linhas_chamados = _ler_linhas_staging_chamados(
                 chamados_artifact.caminho,
                 settings.hmac_secret_key,
+            )
+            linhas_ordens_servico = _ler_linhas_staging_ordens_servico(
+                ordens_servico_artifact.caminho
             )
             linhas_chuva = _ler_linhas_staging_chuva(chuva_artifact.caminho)
 
             with psycopg.connect(settings.dsn) as main_conn:
                 with main_conn.cursor() as cur:
                     cur.execute(
-                        "TRUNCATE TABLE staging.imoveis, staging.faturas,"
-                        " staging.chamados, staging.chuva"
+                        "TRUNCATE TABLE staging.imoveis, staging.servicos, staging.faturas,"
+                        " staging.chamados, staging.ordens_servico, staging.chuva"
                     )
                     cur.executemany(
                         """
@@ -377,6 +459,18 @@ def executar_carga(
                         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                         """,
                         linhas_imoveis,
+                    )
+                    cur.executemany(
+                        """
+                        INSERT INTO staging.servicos (
+                            linha_origem,
+                            servico_id,
+                            nome,
+                            prazo_horas
+                        )
+                        VALUES (%s, %s, %s, %s)
+                        """,
+                        linhas_servicos,
                     )
                     cur.executemany(
                         """
@@ -417,6 +511,22 @@ def executar_carga(
                     )
                     cur.executemany(
                         """
+                        INSERT INTO staging.ordens_servico (
+                            linha_origem,
+                            ordem_servico_id,
+                            imovel_id,
+                            servico_id,
+                            chamado_id,
+                            status,
+                            data_abertura,
+                            data_conclusao
+                        )
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                        """,
+                        linhas_ordens_servico,
+                    )
+                    cur.executemany(
+                        """
                         INSERT INTO staging.chuva (
                             linha_origem,
                             data_medicao,
@@ -437,18 +547,30 @@ def executar_carga(
                         (str(carga_id),),
                     )
                     cur.execute(transform_imoveis_sql)
+                    cur.execute(transform_servicos_sql)
                     cur.execute(transform_faturas_sql)
                     cur.execute(transform_chamados_sql)
+                    cur.execute(transform_ordens_servico_sql)
                     cur.execute(transform_chuva_sql)
 
                     imoveis_counts = _obter_contagens_fonte(
                         cur, carga_id, "imoveis", ("staging", "imoveis"), ("dw", "dim_imovel")
+                    )
+                    servicos_counts = _obter_contagens_fonte(
+                        cur, carga_id, "servicos", ("staging", "servicos"), ("dw", "dim_servico")
                     )
                     faturas_counts = _obter_contagens_fonte(
                         cur, carga_id, "faturas", ("staging", "faturas"), ("dw", "fato_fatura")
                     )
                     chamados_counts = _obter_contagens_fonte(
                         cur, carga_id, "chamados", ("staging", "chamados"), ("dw", "fato_chamado")
+                    )
+                    ordens_servico_counts = _obter_contagens_fonte(
+                        cur,
+                        carga_id,
+                        "ordens_servico",
+                        ("staging", "ordens_servico"),
+                        ("dw", "fato_ordem_servico"),
                     )
                     chuva_counts = _obter_contagens_fonte(
                         cur, carga_id, "chuva", ("staging", "chuva"), ("dw", "fato_chuva")
@@ -468,6 +590,14 @@ def executar_carga(
                 rejeitados=imoveis_counts.rejeitados,
             ),
             FonteResumo(
+                fonte=servicos_artifact.fonte,
+                hash_raw=servicos_artifact.hash_sha256,
+                caminho_raw=servicos_artifact.caminho,
+                recebidos=servicos_counts.recebidos,
+                aceitos=servicos_counts.aceitos,
+                rejeitados=servicos_counts.rejeitados,
+            ),
+            FonteResumo(
                 fonte=faturas_artifact.fonte,
                 hash_raw=faturas_artifact.hash_sha256,
                 caminho_raw=faturas_artifact.caminho,
@@ -482,6 +612,14 @@ def executar_carga(
                 recebidos=chamados_counts.recebidos,
                 aceitos=chamados_counts.aceitos,
                 rejeitados=chamados_counts.rejeitados,
+            ),
+            FonteResumo(
+                fonte=ordens_servico_artifact.fonte,
+                hash_raw=ordens_servico_artifact.hash_sha256,
+                caminho_raw=ordens_servico_artifact.caminho,
+                recebidos=ordens_servico_counts.recebidos,
+                aceitos=ordens_servico_counts.aceitos,
+                rejeitados=ordens_servico_counts.rejeitados,
             ),
             FonteResumo(
                 fonte=chuva_artifact.fonte,

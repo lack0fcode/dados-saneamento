@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Central de dados de esgoto e atendimento (dados fictícios)"
 requires-python = ">=3.11"
 dependencies = [
+    "openpyxl>=3.1",
     "psycopg[binary]>=3.2",
     "pyarrow>=18.0",
     "python-dotenv>=1.0",
@@ -32,7 +33,7 @@ strict = true
 mypy_path = "src"
 
 [[tool.mypy.overrides]]
-module = ["pyarrow", "pyarrow.*"]
+module = ["pyarrow", "pyarrow.*", "openpyxl", "openpyxl.*"]
 ignore_missing_imports = true
 
 [tool.ruff]

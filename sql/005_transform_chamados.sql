@@ -100,7 +100,7 @@ SELECT
     END AS detalhe
 FROM deduplicado;
 
-TRUNCATE TABLE dw.fato_chamado RESTART IDENTITY;
+TRUNCATE TABLE dw.fato_chamado RESTART IDENTITY CASCADE;
 
 SELECT dw.garantir_dim_data(
     (SELECT MIN(dt_abertura) FROM tmp_chamados_classificados WHERE motivo IS NULL),

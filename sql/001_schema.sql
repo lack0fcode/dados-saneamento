@@ -64,6 +64,48 @@ EXCEPTION
 END;
 $$;
 
+CREATE OR REPLACE FUNCTION staging.parse_timestamp_iso(valor TEXT)
+RETURNS TIMESTAMP
+LANGUAGE plpgsql
+IMMUTABLE
+AS $$
+DECLARE
+    limpo TEXT := btrim(valor);
+BEGIN
+    IF limpo IS NULL OR limpo = '' THEN
+        RETURN NULL;
+    END IF;
+    IF limpo !~ '^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2})?$' THEN
+        RETURN NULL;
+    END IF;
+    RETURN limpo::timestamp;
+EXCEPTION
+    WHEN others THEN
+        RETURN NULL;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION staging.parse_integer(valor TEXT)
+RETURNS INTEGER
+LANGUAGE plpgsql
+IMMUTABLE
+AS $$
+DECLARE
+    limpo TEXT := btrim(valor);
+BEGIN
+    IF limpo IS NULL OR limpo = '' THEN
+        RETURN NULL;
+    END IF;
+    IF limpo !~ '^-?\d+$' THEN
+        RETURN NULL;
+    END IF;
+    RETURN limpo::integer;
+EXCEPTION
+    WHEN others THEN
+        RETURN NULL;
+END;
+$$;
+
 CREATE TABLE IF NOT EXISTS staging.imoveis (
     linha_origem INTEGER NOT NULL,
     imovel_id TEXT,
@@ -110,6 +152,24 @@ CREATE TABLE IF NOT EXISTS staging.chuva (
     precipitacao_mm TEXT,
     chuva_mm TEXT,
     horas_precipitacao TEXT
+);
+
+CREATE TABLE IF NOT EXISTS staging.servicos (
+    linha_origem INTEGER NOT NULL,
+    servico_id TEXT,
+    nome TEXT,
+    prazo_horas TEXT
+);
+
+CREATE TABLE IF NOT EXISTS staging.ordens_servico (
+    linha_origem INTEGER NOT NULL,
+    ordem_servico_id TEXT,
+    imovel_id TEXT,
+    servico_id TEXT,
+    chamado_id TEXT,
+    status TEXT,
+    data_abertura TEXT,
+    data_conclusao TEXT
 );
 
 CREATE TABLE IF NOT EXISTS dw.dim_data (
@@ -221,6 +281,26 @@ CREATE TABLE IF NOT EXISTS dw.fato_chuva (
     precipitacao_mm NUMERIC(8, 2) NOT NULL CHECK (precipitacao_mm >= 0),
     chuva_mm NUMERIC(8, 2) CHECK (chuva_mm >= 0),
     horas_precipitacao NUMERIC(5, 2) CHECK (horas_precipitacao >= 0 AND horas_precipitacao <= 24)
+);
+
+CREATE TABLE IF NOT EXISTS dw.dim_servico (
+    servico_sk INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    servico_id TEXT NOT NULL UNIQUE,
+    nome TEXT NOT NULL UNIQUE,
+    prazo_horas INTEGER NOT NULL CHECK (prazo_horas > 0)
+);
+
+CREATE TABLE IF NOT EXISTS dw.fato_ordem_servico (
+    ordem_servico_sk BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    ordem_servico_id TEXT NOT NULL UNIQUE,
+    imovel_sk INTEGER NOT NULL REFERENCES dw.dim_imovel(imovel_sk),
+    servico_sk INTEGER NOT NULL REFERENCES dw.dim_servico(servico_sk),
+    chamado_sk BIGINT REFERENCES dw.fato_chamado(chamado_sk),
+    status TEXT NOT NULL CHECK (status IN ('aberta', 'em_andamento', 'concluida', 'cancelada')),
+    data_abertura TIMESTAMP NOT NULL,
+    data_abertura_sk INTEGER NOT NULL REFERENCES dw.dim_data(data_sk),
+    data_conclusao TIMESTAMP,
+    data_conclusao_sk INTEGER REFERENCES dw.dim_data(data_sk)
 );
 
 CREATE TABLE IF NOT EXISTS quality.log_cargas (

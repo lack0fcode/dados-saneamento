@@ -6,9 +6,10 @@ import os
 import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
+import openpyxl
 import pyarrow as pa
 import pyarrow.parquet as pq
 
@@ -155,6 +156,74 @@ def gravar_raw_registros_parquet(
         fonte=fonte,
         hash_sha256=hash_sha256,
         table_factory=lambda: _registros_para_tabela_strings(colunas, registros),
+        raw_dir=raw_dir,
+        data_carga=data_carga,
+    )
+
+
+def _valor_celula_para_texto(valor: object) -> str:
+    if valor is None:
+        return ""
+    if isinstance(valor, datetime):
+        return valor.isoformat(sep=" ", timespec="seconds")
+    if isinstance(valor, date):
+        return valor.isoformat()
+    return str(valor)
+
+
+def _xlsx_para_tabela_strings(
+    source_xlsx: Path,
+    sheet_name: str,
+    colunas: tuple[str, ...],
+) -> pa.Table:
+    wb = openpyxl.load_workbook(source_xlsx, read_only=True, data_only=True)
+    try:
+        if sheet_name not in wb.sheetnames:
+            raise ValueError(f"Aba '{sheet_name}' não encontrada em: {source_xlsx}")
+        ws = wb[sheet_name]
+        rows_iter = ws.iter_rows(values_only=True)
+        header_row = next(rows_iter, None)
+        if header_row is None or all(
+            celula is None or str(celula).strip() == "" for celula in header_row
+        ):
+            raise ValueError(f"Aba '{sheet_name}' sem cabeçalho em: {source_xlsx}")
+
+        indice_por_coluna: dict[str, int] = {
+            str(celula).strip(): idx
+            for idx, celula in enumerate(header_row)
+            if celula is not None and str(celula).strip() != ""
+        }
+
+        registros: list[dict[str, str]] = []
+        for row in rows_iter:
+            if not row or all(celula is None for celula in row):
+                continue
+            linha: dict[str, str] = {}
+            for campo in colunas:
+                idx = indice_por_coluna.get(campo)
+                valor = row[idx] if idx is not None and idx < len(row) else None
+                linha[campo] = _valor_celula_para_texto(valor)
+            registros.append(linha)
+    finally:
+        wb.close()
+
+    return _registros_para_tabela_strings(colunas, registros)
+
+
+def gravar_raw_xlsx_parquet(
+    fonte: str,
+    source_xlsx: Path,
+    sheet_name: str,
+    colunas: tuple[str, ...],
+    raw_dir: Path,
+    data_carga: date,
+) -> RawArtifact:
+    """Grava uma aba de planilha Excel (.xlsx) na camada raw em Parquet endereçado por hash."""
+    hash_sha256 = _calcular_sha256(source_xlsx)
+    return _gravar_parquet_por_hash(
+        fonte=fonte,
+        hash_sha256=hash_sha256,
+        table_factory=lambda: _xlsx_para_tabela_strings(source_xlsx, sheet_name, colunas),
         raw_dir=raw_dir,
         data_carga=data_carga,
     )
