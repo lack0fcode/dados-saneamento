@@ -1,0 +1,62 @@
+#Documentação
+docs/*
+AGENTS.md
+GLOSSARY.md
+PRD.md
+
+# Segredos e variáveis de ambiente (LGPD, senhas do banco, chave HMAC)
+.env
+.env.*
+!.env.example
+.agents/
+
+# Dados gerados e camada raw (reproduzíveis pelo gerador e pipeline)
+raw/
+data/raw/
+data/input/
+data/generated/
+*.parquet
+
+# Logs de execução (pipeline / cron)
+logs/
+*.log
+
+# Banco de dados local (caso use bind mount no Docker Compose)
+pgdata/
+.pgdata/
+postgres_data/
+
+# Python / uv / testes / linters
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+.coverage
+coverage.xml
+htmlcov/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+dist/
+build/
+
+# Arquivos temporários de planilhas e Power BI
+~$*.xlsx
+~$*.pbix
+*.pbix.tmp
+
+# Sistema operacional (macOS e Windows/VM)
+.DS_Store
+._*
+Thumbs.db
+Desktop.ini
+
+# Editores e IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+skills-lock.json
