@@ -163,21 +163,18 @@ def _montar_erros_propositais(
             (data_referencia - timedelta(days=10)).isoformat(),
         ),
     ]
-    for imovel_id, status, dt_cad, dt_inat in casos_data:
-        bairro = rng.choice(BAIRROS)
-        erros.append(
+    for offset, (imovel_id, status, dt_cad, dt_inat) in enumerate(casos_data, start=1):
+        linha = _montar_linha_valida(rng, NUM_IMOVEIS_VALIDOS + offset, data_referencia)
+        linha.update(
             {
                 "imovel_id": imovel_id,
-                "nome_titular": _gerar_nome_ficticio(rng),
-                "cpf_titular": _gerar_cpf_ficticio(rng),
-                "endereco_completo": _gerar_endereco_ficticio(rng, bairro),
-                "bairro": bairro,
                 "categoria": "residencial",
                 "status": status,
                 "data_cadastro": dt_cad,
                 "data_inativacao": dt_inat,
             }
         )
+        erros.append(linha)
 
     return erros
 

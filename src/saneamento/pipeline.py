@@ -59,37 +59,38 @@ def _registrar_sucesso(
     carga_id: int,
     resumo: FonteResumo,
 ) -> None:
-    log_conn.execute(
-        """
-        INSERT INTO quality.log_cargas_fontes (
-            carga_id,
-            fonte,
-            hash_raw,
-            caminho_raw,
-            recebidos,
-            aceitos,
-            rejeitados
+    with log_conn.transaction():
+        log_conn.execute(
+            """
+            INSERT INTO quality.log_cargas_fontes (
+                carga_id,
+                fonte,
+                hash_raw,
+                caminho_raw,
+                recebidos,
+                aceitos,
+                rejeitados
+            )
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
+            """,
+            (
+                carga_id,
+                resumo.fonte,
+                resumo.hash_raw,
+                str(resumo.caminho_raw),
+                resumo.recebidos,
+                resumo.aceitos,
+                resumo.rejeitados,
+            ),
         )
-        VALUES (%s, %s, %s, %s, %s, %s, %s)
-        """,
-        (
-            carga_id,
-            resumo.fonte,
-            resumo.hash_raw,
-            str(resumo.caminho_raw),
-            resumo.recebidos,
-            resumo.aceitos,
-            resumo.rejeitados,
-        ),
-    )
-    log_conn.execute(
-        """
-        UPDATE quality.log_cargas
-        SET status = 'sucesso', finalizada_em = NOW()
-        WHERE carga_id = %s
-        """,
-        (carga_id,),
-    )
+        log_conn.execute(
+            """
+            UPDATE quality.log_cargas
+            SET status = 'sucesso', finalizada_em = NOW()
+            WHERE carga_id = %s
+            """,
+            (carga_id,),
+        )
 
 
 def _registrar_falha(

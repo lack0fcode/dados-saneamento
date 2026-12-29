@@ -1,3 +1,4 @@
+import contextlib
 import csv
 import hashlib
 import os
@@ -56,26 +57,19 @@ def gravar_raw_parquet(
     partition_dir = raw_dir / fonte / f"data_carga={data_carga.isoformat()}"
     target_path = partition_dir / f"{hash_sha256}.parquet"
 
-    if target_path.exists():
-        return RawArtifact(
-            fonte=fonte,
-            data_carga=data_carga,
-            hash_sha256=hash_sha256,
-            caminho=target_path,
-        )
+    if not target_path.exists():
+        partition_dir.mkdir(parents=True, exist_ok=True)
+        table = _csv_para_tabela_strings(source_csv)
 
-    partition_dir.mkdir(parents=True, exist_ok=True)
-    table = _csv_para_tabela_strings(source_csv)
-
-    fd, tmp_name = tempfile.mkstemp(dir=partition_dir, suffix=".parquet.tmp")
-    os.close(fd)
-    tmp_path = Path(tmp_name)
-    try:
-        pq.write_table(table, tmp_path)
-        os.replace(tmp_path, target_path)
-    except Exception:
-        tmp_path.unlink(missing_ok=True)
-        raise
+        fd, tmp_name = tempfile.mkstemp(dir=partition_dir, suffix=".parquet.tmp")
+        os.close(fd)
+        tmp_path = Path(tmp_name)
+        try:
+            pq.write_table(table, tmp_path)
+            with contextlib.suppress(FileExistsError):
+                os.link(tmp_path, target_path)
+        finally:
+            tmp_path.unlink(missing_ok=True)
 
     return RawArtifact(
         fonte=fonte,

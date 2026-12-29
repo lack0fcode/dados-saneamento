@@ -37,10 +37,6 @@ def reset_database(settings: Settings) -> Iterator[None]:
     yield
 
 
-def _connect(settings: Settings) -> psycopg.Connection[tuple[object, ...]]:
-    return psycopg.connect(settings.dsn)
-
-
 def test_executar_carga_imoveis_end_to_end(settings: Settings) -> None:
     resultado = executar_carga(settings, data_carga=LOAD_DATE, seed=42)
 
@@ -52,7 +48,7 @@ def test_executar_carga_imoveis_end_to_end(settings: Settings) -> None:
     assert resultado.fonte.recebidos == resultado.fonte.aceitos + resultado.fonte.rejeitados
     assert resultado.fonte.caminho_raw.exists()
 
-    with _connect(settings) as conn:
+    with psycopg.connect(settings.dsn) as conn:
         dw_count = conn.execute("SELECT COUNT(*) FROM dw.dim_imovel").fetchone()
         assert dw_count == (800,)
 
@@ -111,7 +107,7 @@ def test_executar_carga_is_idempotent_across_two_runs(settings: Settings) -> Non
     first = executar_carga(settings, data_carga=LOAD_DATE, seed=42)
     raw_stat_before = first.fonte.caminho_raw.stat()
 
-    with _connect(settings) as conn:
+    with psycopg.connect(settings.dsn) as conn:
         dim_imovel_before = conn.execute(
             """
             SELECT imovel_id, bairro, categoria, status, data_cadastro, data_inativacao
@@ -142,7 +138,7 @@ def test_executar_carga_is_idempotent_across_two_runs(settings: Settings) -> Non
     partition = settings.raw_dir / "imoveis" / f"data_carga={LOAD_DATE.isoformat()}"
     assert len(list(partition.glob("*.parquet"))) == 1
 
-    with _connect(settings) as conn:
+    with psycopg.connect(settings.dsn) as conn:
         dim_imovel_after = conn.execute(
             """
             SELECT imovel_id, bairro, categoria, status, data_cadastro, data_inativacao
@@ -228,7 +224,7 @@ def test_executar_carga_enforces_lgpd_in_staging_dw_and_quality(
     resultado = executar_carga(settings, data_carga=LOAD_DATE, input_csv=sample_csv)
     expected_hmac = pseudonimizar_cpf(raw_cpf, TEST_HMAC_SECRET)
 
-    with _connect(settings) as conn:
+    with psycopg.connect(settings.dsn) as conn:
         staging_cols = {
             row[0]
             for row in conn.execute(
@@ -290,7 +286,7 @@ def test_executar_carga_rolls_back_dw_and_rejeitados_but_keeps_failure_log(
 ) -> None:
     first = executar_carga(settings, data_carga=LOAD_DATE, seed=42)
 
-    with _connect(settings) as conn:
+    with psycopg.connect(settings.dsn) as conn:
         dim_imovel_before = conn.execute(
             "SELECT imovel_id, status FROM dw.dim_imovel ORDER BY imovel_id"
         ).fetchall()
@@ -320,12 +316,12 @@ def test_executar_carga_rolls_back_dw_and_rejeitados_but_keeps_failure_log(
         with pytest.raises(psycopg.errors.RaiseException, match="falha simulada"):
             executar_carga(settings, data_carga=LOAD_DATE, seed=42)
     finally:
-        with _connect(settings) as conn:
+        with psycopg.connect(settings.dsn) as conn:
             conn.execute("DROP TRIGGER IF EXISTS trg_falhar_insert_teste ON quality.rejeitados")
             conn.execute("DROP FUNCTION IF EXISTS quality.falhar_insert_teste()")
             conn.commit()
 
-    with _connect(settings) as conn:
+    with psycopg.connect(settings.dsn) as conn:
         dim_imovel_after = conn.execute(
             "SELECT imovel_id, status FROM dw.dim_imovel ORDER BY imovel_id"
         ).fetchall()

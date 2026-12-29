@@ -22,52 +22,41 @@ validado AS (
     SELECT
         *,
         CASE
-            WHEN imovel_id_norm IS NULL THEN 'campo_obrigatorio'
-            WHEN bairro_norm IS NULL THEN 'campo_obrigatorio'
+            WHEN imovel_id_norm IS NULL
+                THEN ARRAY['campo_obrigatorio', 'Campo obrigatório imovel_id ausente']
+            WHEN bairro_norm IS NULL
+                THEN ARRAY['campo_obrigatorio', 'Campo obrigatório bairro ausente']
             WHEN categoria_norm IS NULL
-                 OR categoria_norm NOT IN ('residencial', 'comercial', 'industrial', 'publico')
-                THEN 'campo_obrigatorio'
-            WHEN status_norm IS NULL
-                 OR status_norm NOT IN ('ativo', 'inativo')
-                THEN 'campo_obrigatorio'
-            WHEN data_cadastro_txt IS NULL THEN 'campo_obrigatorio'
-            WHEN dt_cadastro IS NULL THEN 'data_incoerente'
-            WHEN dt_cadastro > dt_carga THEN 'data_incoerente'
-            WHEN data_inativacao_txt IS NOT NULL AND dt_inativacao IS NULL THEN 'data_incoerente'
-            WHEN dt_inativacao IS NOT NULL AND dt_inativacao < dt_cadastro THEN 'data_incoerente'
-            WHEN dt_inativacao IS NOT NULL AND dt_inativacao > dt_carga THEN 'data_incoerente'
-            WHEN status_norm = 'ativo' AND dt_inativacao IS NOT NULL THEN 'data_incoerente'
-            ELSE NULL
-        END AS motivo_base,
-        CASE
-            WHEN imovel_id_norm IS NULL THEN 'Campo obrigatório imovel_id ausente'
-            WHEN bairro_norm IS NULL THEN 'Campo obrigatório bairro ausente'
-            WHEN categoria_norm IS NULL THEN 'Campo obrigatório categoria ausente'
+                THEN ARRAY['campo_obrigatorio', 'Campo obrigatório categoria ausente']
             WHEN categoria_norm NOT IN ('residencial', 'comercial', 'industrial', 'publico')
-                THEN 'Categoria inválida fora do domínio permitido'
-            WHEN status_norm IS NULL THEN 'Campo obrigatório status ausente'
+                THEN ARRAY['campo_obrigatorio', 'Categoria inválida fora do domínio permitido']
+            WHEN status_norm IS NULL
+                THEN ARRAY['campo_obrigatorio', 'Campo obrigatório status ausente']
             WHEN status_norm NOT IN ('ativo', 'inativo')
-                THEN 'Status inválido fora do domínio permitido'
-            WHEN data_cadastro_txt IS NULL THEN 'Campo obrigatório data_cadastro ausente'
-            WHEN dt_cadastro IS NULL THEN 'data_cadastro em formato ou calendário inválido'
-            WHEN dt_cadastro > dt_carga THEN 'data_cadastro posterior à data de carga'
+                THEN ARRAY['campo_obrigatorio', 'Status inválido fora do domínio permitido']
+            WHEN data_cadastro_txt IS NULL
+                THEN ARRAY['campo_obrigatorio', 'Campo obrigatório data_cadastro ausente']
+            WHEN dt_cadastro IS NULL
+                THEN ARRAY['data_incoerente', 'data_cadastro em formato ou calendário inválido']
+            WHEN dt_cadastro > dt_carga
+                THEN ARRAY['data_incoerente', 'data_cadastro posterior à data de carga']
             WHEN data_inativacao_txt IS NOT NULL AND dt_inativacao IS NULL
-                THEN 'data_inativacao em formato ou calendário inválido'
+                THEN ARRAY['data_incoerente', 'data_inativacao em formato ou calendário inválido']
             WHEN dt_inativacao IS NOT NULL AND dt_inativacao < dt_cadastro
-                THEN 'data_inativacao anterior à data_cadastro'
+                THEN ARRAY['data_incoerente', 'data_inativacao anterior à data_cadastro']
             WHEN dt_inativacao IS NOT NULL AND dt_inativacao > dt_carga
-                THEN 'data_inativacao posterior à data de carga'
+                THEN ARRAY['data_incoerente', 'data_inativacao posterior à data de carga']
             WHEN status_norm = 'ativo' AND dt_inativacao IS NOT NULL
-                THEN 'Imóvel ativo não pode possuir data_inativacao'
+                THEN ARRAY['data_incoerente', 'Imóvel ativo não pode possuir data_inativacao']
             ELSE NULL
-        END AS detalhe_base
+        END AS erro_base
     FROM normalizado
 ),
 deduplicado AS (
     SELECT
         *,
         CASE
-            WHEN motivo_base IS NULL THEN
+            WHEN erro_base IS NULL THEN
                 ROW_NUMBER() OVER (PARTITION BY imovel_id_norm ORDER BY linha_origem)
             ELSE NULL
         END AS rn_imovel
@@ -83,12 +72,12 @@ SELECT
     dt_inativacao,
     dt_carga,
     CASE
-        WHEN motivo_base IS NOT NULL THEN motivo_base
+        WHEN erro_base IS NOT NULL THEN erro_base[1]
         WHEN rn_imovel > 1 THEN 'duplicado'
         ELSE NULL
     END AS motivo,
     CASE
-        WHEN motivo_base IS NOT NULL THEN detalhe_base
+        WHEN erro_base IS NOT NULL THEN erro_base[2]
         WHEN rn_imovel > 1 THEN 'imovel_id duplicado na mesma carga'
         ELSE NULL
     END AS detalhe
