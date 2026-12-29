@@ -1,0 +1,20 @@
+# Exemplo de agendamento diário da carga (06:00) via cron (Linux/macOS).
+#
+# Como instalar:
+#   1. Substitua "/caminho/para/dados-saneamento" pelo caminho absoluto do repositório.
+#   2. Edite sua crontab com: crontab -e
+#   3. Cole as linhas ativas abaixo, salve e confira com: crontab -l
+#
+# Pré-requisitos:
+#   - Arquivo .env configurado na raiz do repositório (incluindo HMAC_SECRET_KEY).
+#   - Daemon do Docker em execução no horário agendado.
+#
+# Logs:
+#   - Cada execução grava um arquivo separado em:
+#     logs/carga_YYYYMMDD_HHMMSS_<pid>.log
+#   - Para usar outro diretório de logs, defina SANEAMENTO_LOG_DIR antes do comando.
+
+SHELL=/bin/bash
+PATH=/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin
+
+0 6 * * * /caminho/para/dados-saneamento/scripts/run_scheduled.sh

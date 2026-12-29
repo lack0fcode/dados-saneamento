@@ -132,6 +132,64 @@ docker compose down -v    # para o container e remove os dados locais do banco
 
 ---
 
+## Agendamento da carga (`cron` e Agendador de Tarefas)
+
+Para execuções periódicas sem depender de shell interativo, o repositório inclui dois pontos de entrada que reaproveitam `make run` e gravam um log próprio por execução em `logs/carga_YYYYMMDD_HHMMSS_<pid>.log` (diretório ignorado pelo `.gitignore` e configurável via `SANEAMENTO_LOG_DIR`):
+
+- **Linux / macOS (`cron`):** [`scripts/run_scheduled.sh`](./scripts/run_scheduled.sh) — resolve a raiz do repositório, completa o `PATH` com diretórios padrão (`docker`, `uv`, `make`), fecha a entrada padrão (`</dev/null`), executa `make run` e propaga o código de saída.
+- **Windows (Agendador de Tarefas):** [`scripts/run_scheduled.ps1`](./scripts/run_scheduled.ps1) — executa `make run` quando disponível ou, sem `make`, reproduz os mesmos passos do `Makefile` (cria `.env` se ausente, executa `docker compose --env-file .env up -d --wait postgres` e `uv run python -m saneamento`).
+
+### Linux / macOS (`cron`)
+
+1. Teste a execução manual do ponto de entrada e confira o log gerado:
+
+```bash
+./scripts/run_scheduled.sh
+ls -lt logs/carga_*.log | head -n 1
+```
+
+2. Use o exemplo pronto em [`scripts/crontab.example`](./scripts/crontab.example) (carga diária às `06:00`), substituindo `/caminho/para/dados-saneamento` pelo caminho absoluto do repositório:
+
+```cron
+SHELL=/bin/bash
+PATH=/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin
+
+0 6 * * * /caminho/para/dados-saneamento/scripts/run_scheduled.sh
+```
+
+3. Instale com `crontab -e`, salve e confirme com `crontab -l`.
+
+> **Observações:** garanta que o arquivo `.env` esteja configurado na raiz do repositório (incluindo `HMAC_SECRET_KEY`) e que o daemon do Docker esteja em execução no horário agendado.
+
+### Windows (Agendador de Tarefas)
+
+1. Edite [`scripts/windows_task_scheduler.xml`](./scripts/windows_task_scheduler.xml) e substitua `C:\caminho\para\dados-saneamento` pelo caminho real do repositório (em `<Arguments>` e `<WorkingDirectory>`).
+2. Importe a tarefa (diária às `06:00`, sem instâncias paralelas via `IgnoreNew`, com `StartWhenAvailable` habilitado e execução não-interativa via `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass`):
+
+```powershell
+schtasks /Create /TN "DadosSaneamentoCarga" /XML "scripts\windows_task_scheduler.xml"
+```
+
+*(Alternativamente, importe o arquivo pela interface gráfica: **Agendador de Tarefas → Importar Tarefa…**.)*
+
+3. Comandos úteis para validar e gerenciar a tarefa:
+
+```powershell
+schtasks /Run /TN "DadosSaneamentoCarga"
+schtasks /Query /TN "DadosSaneamentoCarga" /V /FO LIST
+schtasks /Delete /TN "DadosSaneamentoCarga" /F
+```
+
+> **Observações:** o XML utiliza `LogonType` `InteractiveToken` com `RunLevel` `LeastPrivilege` — ideal para ambientes locais com Docker Desktop iniciado na sessão do usuário. O `.env` deve existir na raiz do repositório antes da execução agendada.
+
+### Logs e recuperação segura após falha
+
+- Cada execução gera um arquivo único `logs/carga_YYYYMMDD_HHMMSS_<pid>.log` contendo `[INICIO]`, toda a saída (`stdout` e `stderr`) e `[FIM] <timestamp> status=sucesso|falha exit_code=<n>`. Execuções seguintes nunca sobrescrevem logs anteriores.
+- Em caso de falha no meio da carga, a transação de `dw` + `quality.rejeitados` sofre rollback e a falha é preservada em `quality.log_cargas` (consultável em [`sql/kpis/11_historico_cargas.sql`](./sql/kpis/11_historico_cargas.sql)).
+- Ao reexecutar o script (manualmente ou no próximo agendamento) com as mesmas entradas, os arquivos já gravados em `raw/` são reaproveitados pelo hash SHA-256 e o `dw` e os rejeitados da última carga com `status = sucesso` são restaurados sem duplicação.
+
+---
+
 ## Testes e verificação de código (`make test` e `make check`)
 
 ```bash
@@ -262,6 +320,11 @@ dados-saneamento/
 │       └── open_meteo_chuva.json # Fixture offline da API Open-Meteo
 ├── powerbi/
 │   └── especificacao_dashboard.md # Modelo estrela, DAX e layout das 3 páginas
+├── scripts/
+│   ├── crontab.example          # Exemplo de agendamento diário no cron (Linux/macOS)
+│   ├── run_scheduled.ps1        # Ponto de entrada não-interativo (Windows)
+│   ├── run_scheduled.sh         # Ponto de entrada não-interativo (Linux/macOS)
+│   └── windows_task_scheduler.xml # Definição XML para o Agendador de Tarefas
 ├── sql/
 │   ├── 001_schema.sql           # Schemas staging, dw e quality
 │   ├── 002..007_transform_*.sql # Transformações SQL por entidade
