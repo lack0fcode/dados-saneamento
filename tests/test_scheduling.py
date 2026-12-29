@@ -1,10 +1,10 @@
 import hashlib
 import os
+import plistlib
 import re
 import shlex
 import shutil
 import subprocess
-import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import psycopg
@@ -14,10 +14,8 @@ from tests.helpers import falha_injetada_rejeitados
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 RUN_SCHEDULED_SH = REPO_ROOT / "scripts" / "run_scheduled.sh"
-RUN_SCHEDULED_PS1 = REPO_ROOT / "scripts" / "run_scheduled.ps1"
 CRONTAB_EXAMPLE = REPO_ROOT / "scripts" / "crontab.example"
-WINDOWS_TASK_XML = REPO_ROOT / "scripts" / "windows_task_scheduler.xml"
-TASK_NS = {"t": "http://schemas.microsoft.com/windows/2004/02/mit/task"}
+LAUNCHD_PLIST = REPO_ROOT / "scripts" / "com.dados-saneamento.carga.plist"
 TABELAS_DW = (
     "dim_data",
     "dim_imovel",
@@ -207,82 +205,51 @@ def test_crontab_example_has_valid_schedule_and_invokes_entrypoint() -> None:
         assert comando.endswith("scripts/run_scheduled.sh")
 
 
-def test_run_scheduled_ps1_reuses_make_run_with_fallback_and_logging() -> None:
-    assert RUN_SCHEDULED_PS1.is_file()
-    content = RUN_SCHEDULED_PS1.read_text(encoding="utf-8")
+def test_launchd_plist_is_valid_and_invokes_entrypoint() -> None:
+    assert LAUNCHD_PLIST.is_file()
 
-    assert "$PSScriptRoot" in content
-    assert "SANEAMENTO_LOG_DIR" in content
-    assert "C:\\Program Files\\Docker\\Docker\\resources\\bin" in content
-    assert "Test-Path -Path '.env'" in content
-    assert "Copy-Item" not in content
-    assert "make run" in content
-    assert "Get-Command docker" in content
-    assert "Get-Command uv" in content
-    assert "docker compose --env-file .env up -d --wait postgres" in content
-    assert "uv run python -m saneamento" in content
-    assert "$global:LASTEXITCODE = $null" in content
-    assert "$cmdOk = $?" in content
-    assert "[INICIO]" in content
-    assert "[FIM]" in content
-    assert "exit $exitCode" in content
-    assert "$ErrorActionPreference = 'Stop'" not in content
-    assert '$ErrorActionPreference = "Stop"' not in content
-
-    pwsh = shutil.which("pwsh")
-    if pwsh is not None:
-        ps1_escaped = str(RUN_SCHEDULED_PS1).replace("'", "''")
-        parse_cmd = (
-            "$tokens = $null; $errors = $null; "
-            f"[System.Management.Automation.Language.Parser]::ParseFile("
-            f"'{ps1_escaped}', [ref]$tokens, [ref]$errors) | Out-Null; "
-            "if ($errors.Count -gt 0) { $errors | ForEach-Object { $_.Message }; exit 1 }"
-        )
-        proc = subprocess.run(
-            [pwsh, "-NoProfile", "-NonInteractive", "-Command", parse_cmd],
+    plutil = shutil.which("plutil")
+    if plutil is not None:
+        lint = subprocess.run(
+            [plutil, "-lint", str(LAUNCHD_PLIST)],
             capture_output=True,
             text=True,
             check=False,
         )
-        assert proc.returncode == 0, proc.stderr or proc.stdout
+        assert lint.returncode == 0, lint.stderr or lint.stdout
 
+    data = plistlib.loads(LAUNCHD_PLIST.read_bytes())
+    assert data["Label"] == "com.dados-saneamento.carga"
 
-def test_windows_task_scheduler_xml_is_valid_and_non_interactive() -> None:
-    assert WINDOWS_TASK_XML.is_file()
-    tree = ET.parse(WINDOWS_TASK_XML)
-    root = tree.getroot()
-    assert root.tag == "{http://schemas.microsoft.com/windows/2004/02/mit/task}Task"
-    assert root.attrib.get("version") == "1.2"
+    program_args = data["ProgramArguments"]
+    assert isinstance(program_args, list)
+    assert len(program_args) >= 1
+    assert all(isinstance(arg, str) for arg in program_args)
+    assert program_args[0].endswith("scripts/run_scheduled.sh")
 
-    trigger = root.find("t:Triggers/t:CalendarTrigger", TASK_NS)
-    assert trigger is not None
-    assert trigger.findtext("t:Enabled", default="", namespaces=TASK_NS) == "true"
-    assert trigger.findtext(
-        "t:ScheduleByDay/t:DaysInterval", default="", namespaces=TASK_NS
-    ) == "1"
-
-    assert (
-        root.findtext("t:Settings/t:MultipleInstancesPolicy", default="", namespaces=TASK_NS)
-        == "IgnoreNew"
-    )
-    assert (
-        root.findtext("t:Settings/t:StartWhenAvailable", default="", namespaces=TASK_NS)
-        == "true"
-    )
-    assert (
-        root.findtext("t:Settings/t:RunOnlyIfNetworkAvailable", default="", namespaces=TASK_NS)
-        == "false"
-    )
-
-    command = root.findtext("t:Actions/t:Exec/t:Command", default="", namespaces=TASK_NS)
-    arguments = root.findtext("t:Actions/t:Exec/t:Arguments", default="", namespaces=TASK_NS)
-    workdir = root.findtext("t:Actions/t:Exec/t:WorkingDirectory", default="", namespaces=TASK_NS)
-    assert command.lower() == "powershell.exe"
-    assert "-NoProfile" in arguments
-    assert "-NonInteractive" in arguments
-    assert "-ExecutionPolicy Bypass" in arguments
-    assert r"scripts\run_scheduled.ps1" in arguments
+    workdir = data["WorkingDirectory"]
+    assert isinstance(workdir, str)
     assert workdir.strip() != ""
+
+    schedule = data["StartCalendarInterval"]
+    assert isinstance(schedule, dict)
+    hour = schedule["Hour"]
+    minute = schedule["Minute"]
+    assert isinstance(hour, int) and 0 <= hour <= 23 and hour == 6
+    assert isinstance(minute, int) and 0 <= minute <= 59 and minute == 0
+
+    assert data["RunAtLoad"] is False
+
+    env_vars = data["EnvironmentVariables"]
+    assert isinstance(env_vars, dict)
+    path_env = env_vars["PATH"]
+    assert "/usr/local/bin" in path_env
+    assert "/opt/homebrew/bin" in path_env
+
+    stdout_path = data["StandardOutPath"]
+    stderr_path = data["StandardErrorPath"]
+    assert "/logs/" in stdout_path and stdout_path.endswith(".log")
+    assert "/logs/" in stderr_path and stderr_path.endswith(".log")
 
 
 def _snapshot_raw(raw_dir: Path) -> dict[str, str]:
