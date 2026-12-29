@@ -7,20 +7,11 @@ from pathlib import Path
 
 from saneamento.chuva import extrair_registros_chuva, ler_chuva_fixture
 from saneamento.generator import CHAMADOS_COLUNAS, gerar_chamados, gerar_faturas, gerar_imoveis
+from tests.helpers import pearson
 
 FIXTURE_CHUVA_PATH = (
     Path(__file__).resolve().parents[1] / "data" / "fixtures" / "open_meteo_chuva.json"
 )
-
-
-def _pearson(xs: list[float], ys: list[float]) -> float:
-    n = len(xs)
-    mean_x = sum(xs) / n
-    mean_y = sum(ys) / n
-    num = sum((x - mean_x) * (y - mean_y) for x, y in zip(xs, ys, strict=True))
-    den_x = math.sqrt(sum((x - mean_x) ** 2 for x in xs))
-    den_y = math.sqrt(sum((y - mean_y) ** 2 for y in ys))
-    return num / (den_x * den_y)
 
 
 def test_gerar_imoveis_is_deterministic_with_fixed_seed(tmp_path: Path) -> None:
@@ -316,7 +307,7 @@ def test_gerar_chamados_correlates_reclamacoes_with_rain_and_includes_four_error
     heavy = [reclamacoes_por_dia[d] for d in dias if chuva_por_dia[d] >= 20.0]
     assert len(dry) > 0 and len(heavy) > 0
     assert (sum(heavy) / len(heavy)) >= 3.0 * (sum(dry) / len(dry))
-    assert _pearson(xs, ys) > 0.65
+    assert pearson(xs, ys) > 0.65
 
     # Erros propositais: duplicado
     non_empty_ids = [r["chamado_id"] for r in rows if r["chamado_id"]]

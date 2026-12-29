@@ -690,9 +690,9 @@ def gerar_chamados(
     for offset in range(365):
         dia = data_inicio + timedelta(days=offset)
         elegiveis = [
-            imv[0]
-            for imv in imoveis_validos
-            if imv[2] <= dia and (imv[3] is None or imv[3] >= dia)
+            imovel_id
+            for imovel_id, _categoria, dt_cad, dt_inat in imoveis_validos
+            if dt_cad <= dia and (dt_inat is None or dt_inat >= dia)
         ]
         if not elegiveis:
             continue

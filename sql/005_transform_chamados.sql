@@ -105,10 +105,7 @@ TRUNCATE TABLE dw.fato_chamado RESTART IDENTITY;
 SELECT dw.garantir_dim_data(
     (SELECT MIN(dt_abertura) FROM tmp_chamados_classificados WHERE motivo IS NULL),
     (
-        SELECT GREATEST(
-            MAX(dt_abertura),
-            COALESCE(MAX(dt_encerramento), MAX(dt_abertura))
-        )
+        SELECT GREATEST(MAX(dt_abertura), MAX(dt_encerramento))
         FROM tmp_chamados_classificados
         WHERE motivo IS NULL
     )

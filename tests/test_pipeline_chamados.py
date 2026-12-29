@@ -1,5 +1,4 @@
 import json
-import math
 from datetime import date
 from pathlib import Path
 
@@ -9,18 +8,9 @@ import pytest
 from saneamento.config import Settings
 from saneamento.crypto import pseudonimizar_cpf
 from saneamento.pipeline import executar_carga
+from tests.helpers import pearson
 
 LOAD_DATE = date(2026, 12, 29)
-
-
-def _pearson(xs: list[float], ys: list[float]) -> float:
-    n = len(xs)
-    mean_x = sum(xs) / n
-    mean_y = sum(ys) / n
-    num = sum((x - mean_x) * (y - mean_y) for x, y in zip(xs, ys, strict=True))
-    den_x = math.sqrt(sum((x - mean_x) ** 2 for x in xs))
-    den_y = math.sqrt(sum((y - mean_y) ** 2 for y in ys))
-    return num / (den_x * den_y)
 
 
 def test_executar_carga_chamados_end_to_end(db_settings: Settings) -> None:
@@ -66,6 +56,30 @@ def test_executar_carga_chamados_end_to_end(db_settings: Settings) -> None:
             "data_incoerente": 4,
             "chave_inexistente": 3,
         }
+
+        erros_por_id = {
+            (str(ident), str(motivo))
+            for ident, motivo in conn.execute(
+                """
+                SELECT registro_identificador, motivo
+                FROM quality.rejeitados
+                WHERE carga_id = %s AND fonte = 'chamados'
+                """,
+                (resultado.carga_id,),
+            ).fetchall()
+        }
+        assert {
+            ("CHM-ERR-OBR-002", "campo_obrigatorio"),
+            ("CHM-ERR-OBR-003", "campo_obrigatorio"),
+            ("CHM-ERR-OBR-004", "campo_obrigatorio"),
+            ("CHM-ERR-DAT-001", "data_incoerente"),
+            ("CHM-ERR-DAT-002", "data_incoerente"),
+            ("CHM-ERR-DAT-003", "data_incoerente"),
+            ("CHM-ERR-DAT-004", "data_incoerente"),
+            ("CHM-ERR-FK-001", "chave_inexistente"),
+            ("CHM-ERR-FK-002", "chave_inexistente"),
+            ("CHM-ERR-FK-003", "chave_inexistente"),
+        }.issubset(erros_por_id)
 
         fonte_row = conn.execute(
             """
@@ -127,7 +141,7 @@ def test_executar_carga_chamados_shows_rain_correlation_in_dw(db_settings: Setti
 
     assert len(dry) > 0 and len(heavy) > 0
     assert (sum(heavy) / len(heavy)) >= 3.0 * (sum(dry) / len(dry))
-    assert _pearson(xs, ys) > 0.65
+    assert pearson(xs, ys) > 0.65
 
 
 def test_executar_carga_chamados_enforces_lgpd_and_domain_rules(
@@ -267,8 +281,8 @@ def test_executar_carga_chamados_is_idempotent(db_settings: Settings) -> None:
     with psycopg.connect(db_settings.dsn) as conn:
         fato_before = conn.execute(
             """
-            SELECT chamado_id, imovel_sk, data_abertura, data_encerramento,
-                   tipo, canal, motivo_contato, status
+            SELECT chamado_sk, chamado_id, imovel_sk, data_abertura, data_abertura_sk,
+                   data_encerramento, data_encerramento_sk, tipo, canal, motivo_contato, status
             FROM dw.fato_chamado
             ORDER BY chamado_id
             """
@@ -296,8 +310,8 @@ def test_executar_carga_chamados_is_idempotent(db_settings: Settings) -> None:
     with psycopg.connect(db_settings.dsn) as conn:
         fato_after = conn.execute(
             """
-            SELECT chamado_id, imovel_sk, data_abertura, data_encerramento,
-                   tipo, canal, motivo_contato, status
+            SELECT chamado_sk, chamado_id, imovel_sk, data_abertura, data_abertura_sk,
+                   data_encerramento, data_encerramento_sk, tipo, canal, motivo_contato, status
             FROM dw.fato_chamado
             ORDER BY chamado_id
             """
@@ -329,6 +343,14 @@ def test_executar_carga_chamados_rolls_back_on_failure(db_settings: Settings) ->
         fato_before = conn.execute(
             "SELECT COUNT(*)::integer FROM dw.fato_chamado"
         ).fetchone()
+        rej_before = conn.execute(
+            """
+            SELECT carga_id, fonte, registro_identificador, motivo
+            FROM quality.rejeitados
+            WHERE fonte = 'chamados'
+            ORDER BY id
+            """
+        ).fetchall()
         conn.execute(
             """
             CREATE OR REPLACE FUNCTION quality.falhar_insert_chamados_teste()
@@ -362,9 +384,18 @@ def test_executar_carga_chamados_rolls_back_on_failure(db_settings: Settings) ->
         fato_after = conn.execute(
             "SELECT COUNT(*)::integer FROM dw.fato_chamado"
         ).fetchone()
+        rej_after = conn.execute(
+            """
+            SELECT carga_id, fonte, registro_identificador, motivo
+            FROM quality.rejeitados
+            WHERE fonte = 'chamados'
+            ORDER BY id
+            """
+        ).fetchall()
         logs = conn.execute(
             "SELECT carga_id, status FROM quality.log_cargas ORDER BY carga_id"
         ).fetchall()
 
     assert fato_after == fato_before
+    assert rej_after == rej_before
     assert logs == [(first.carga_id, "sucesso"), (first.carga_id + 1, "falha")]

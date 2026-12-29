@@ -115,12 +115,11 @@ def _json_para_tabela_strings(source_json: Path, colunas: tuple[str, ...]) -> pa
             raise ValueError(
                 f"Item {indice} do arquivo JSON deve ser um objeto JSON: {source_json}"
             )
-        registros.append(
-            {
-                campo: "" if item.get(campo) is None else str(item.get(campo))
-                for campo in colunas
-            }
-        )
+        linha: dict[str, str] = {}
+        for campo in colunas:
+            valor = item.get(campo)
+            linha[campo] = "" if valor is None else str(valor)
+        registros.append(linha)
     return _registros_para_tabela_strings(colunas, registros)
 
 
