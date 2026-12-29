@@ -3,6 +3,7 @@ import csv
 import hashlib
 import os
 import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -42,24 +43,32 @@ def _csv_para_tabela_strings(source_csv: Path) -> pa.Table:
     return pa.table(colunas, schema=schema)
 
 
-def gravar_raw_parquet(
+def _registros_para_tabela_strings(
+    colunas: tuple[str, ...],
+    registros: list[dict[str, str]],
+) -> pa.Table:
+    dados: dict[str, list[str]] = {campo: [] for campo in colunas}
+    for registro in registros:
+        for campo in colunas:
+            valor = registro.get(campo)
+            dados[campo].append("" if valor is None else valor)
+    schema = pa.schema([(campo, pa.string()) for campo in colunas])
+    return pa.table(dados, schema=schema)
+
+
+def _gravar_parquet_por_hash(
     fonte: str,
-    source_csv: Path,
+    hash_sha256: str,
+    table_factory: Callable[[], pa.Table],
     raw_dir: Path,
     data_carga: date,
 ) -> RawArtifact:
-    """Grava o CSV na camada raw em Parquet imutável endereçado por hash.
-
-    Caminho: ``<raw_dir>/<fonte>/data_carga=YYYY-MM-DD/<hash_sha256>.parquet``.
-    Se o hash já existir na partição do dia, o arquivo existente é reaproveitado.
-    """
-    hash_sha256 = _calcular_sha256(source_csv)
     partition_dir = raw_dir / fonte / f"data_carga={data_carga.isoformat()}"
     target_path = partition_dir / f"{hash_sha256}.parquet"
 
     if not target_path.exists():
         partition_dir.mkdir(parents=True, exist_ok=True)
-        table = _csv_para_tabela_strings(source_csv)
+        table = table_factory()
 
         fd, tmp_name = tempfile.mkstemp(dir=partition_dir, suffix=".parquet.tmp")
         os.close(fd)
@@ -76,4 +85,44 @@ def gravar_raw_parquet(
         data_carga=data_carga,
         hash_sha256=hash_sha256,
         caminho=target_path,
+    )
+
+
+def gravar_raw_parquet(
+    fonte: str,
+    source_csv: Path,
+    raw_dir: Path,
+    data_carga: date,
+) -> RawArtifact:
+    """Grava o CSV na camada raw em Parquet imutável endereçado por hash.
+
+    Caminho: ``<raw_dir>/<fonte>/data_carga=YYYY-MM-DD/<hash_sha256>.parquet``.
+    Se o hash já existir na partição do dia, o arquivo existente é reaproveitado.
+    """
+    hash_sha256 = _calcular_sha256(source_csv)
+    return _gravar_parquet_por_hash(
+        fonte=fonte,
+        hash_sha256=hash_sha256,
+        table_factory=lambda: _csv_para_tabela_strings(source_csv),
+        raw_dir=raw_dir,
+        data_carga=data_carga,
+    )
+
+
+def gravar_raw_registros_parquet(
+    fonte: str,
+    colunas: tuple[str, ...],
+    registros: list[dict[str, str]],
+    payload_canonico: bytes,
+    raw_dir: Path,
+    data_carga: date,
+) -> RawArtifact:
+    """Grava registros estruturados na camada raw em Parquet endereçado por hash."""
+    hash_sha256 = hashlib.sha256(payload_canonico).hexdigest()
+    return _gravar_parquet_por_hash(
+        fonte=fonte,
+        hash_sha256=hash_sha256,
+        table_factory=lambda: _registros_para_tabela_strings(colunas, registros),
+        raw_dir=raw_dir,
+        data_carga=data_carga,
     )

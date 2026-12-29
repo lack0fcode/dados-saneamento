@@ -16,6 +16,12 @@ class Settings:
     hmac_secret_key: str
     data_input_dir: Path
     raw_dir: Path
+    chuva_modo: str = "offline"
+    chuva_fixture_path: Path = Path("data/fixtures/open_meteo_chuva.json")
+    open_meteo_base_url: str = "https://archive-api.open-meteo.com/v1/archive"
+    open_meteo_latitude: float = -23.5505
+    open_meteo_longitude: float = -46.6333
+    open_meteo_timezone: str = "America/Sao_Paulo"
 
     @property
     def dsn(self) -> str:
@@ -45,4 +51,15 @@ def load_settings() -> Settings:
         hmac_secret_key=hmac_secret_key,
         data_input_dir=Path(os.getenv("DATA_INPUT_DIR", "data/input")),
         raw_dir=Path(os.getenv("RAW_DIR", "raw")),
+        chuva_modo=os.getenv("CHUVA_MODO", "offline").strip().lower(),
+        chuva_fixture_path=Path(
+            os.getenv("CHUVA_FIXTURE_PATH", "data/fixtures/open_meteo_chuva.json")
+        ),
+        open_meteo_base_url=os.getenv(
+            "OPEN_METEO_BASE_URL",
+            "https://archive-api.open-meteo.com/v1/archive",
+        ).strip(),
+        open_meteo_latitude=float(os.getenv("OPEN_METEO_LATITUDE", "-23.5505")),
+        open_meteo_longitude=float(os.getenv("OPEN_METEO_LONGITUDE", "-46.6333")),
+        open_meteo_timezone=os.getenv("OPEN_METEO_TIMEZONE", "America/Sao_Paulo").strip(),
     )

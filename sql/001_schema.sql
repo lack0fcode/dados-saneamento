@@ -85,6 +85,14 @@ CREATE TABLE IF NOT EXISTS staging.faturas (
     status_pagamento TEXT
 );
 
+CREATE TABLE IF NOT EXISTS staging.chuva (
+    linha_origem INTEGER NOT NULL,
+    data_medicao TEXT,
+    precipitacao_mm TEXT,
+    chuva_mm TEXT,
+    horas_precipitacao TEXT
+);
+
 CREATE TABLE IF NOT EXISTS dw.dim_data (
     data_sk INTEGER PRIMARY KEY,
     data DATE NOT NULL UNIQUE,
@@ -171,6 +179,15 @@ CREATE TABLE IF NOT EXISTS dw.fato_fatura (
     valor_fatura NUMERIC(12, 2) NOT NULL CHECK (valor_fatura >= 0),
     status_pagamento TEXT NOT NULL CHECK (status_pagamento IN ('paga', 'em_aberto', 'vencida')),
     CONSTRAINT uq_fato_fatura_imovel_mes UNIQUE (imovel_sk, mes_referencia)
+);
+
+CREATE TABLE IF NOT EXISTS dw.fato_chuva (
+    chuva_sk INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    data_sk INTEGER NOT NULL UNIQUE REFERENCES dw.dim_data(data_sk),
+    data DATE NOT NULL UNIQUE,
+    precipitacao_mm NUMERIC(8, 2) NOT NULL CHECK (precipitacao_mm >= 0),
+    chuva_mm NUMERIC(8, 2) CHECK (chuva_mm >= 0),
+    horas_precipitacao NUMERIC(5, 2) CHECK (horas_precipitacao >= 0 AND horas_precipitacao <= 24)
 );
 
 CREATE TABLE IF NOT EXISTS quality.log_cargas (

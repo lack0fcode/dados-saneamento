@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pyarrow.parquet as pq
 
-from saneamento.raw import gravar_raw_parquet
+from saneamento.raw import gravar_raw_parquet, gravar_raw_registros_parquet
 
 
 def test_gravar_raw_parquet_writes_hash_addressed_partition(tmp_path: Path) -> None:
@@ -75,3 +75,50 @@ def test_gravar_raw_parquet_keeps_both_files_when_content_changes_same_day(
     assert first.caminho.exists()
     assert second.caminho.exists()
     assert len(files) == 2
+
+
+def test_gravar_raw_registros_parquet_writes_hash_addressed_partition_and_reuses(
+    tmp_path: Path,
+) -> None:
+    raw_dir = tmp_path / "raw"
+    load_date = date(2026, 12, 29)
+    colunas = ("data_medicao", "precipitacao_mm")
+    registros = [
+        {"data_medicao": "2026-02-30", "precipitacao_mm": "12.5"},
+        {"data_medicao": "2026-03-01", "precipitacao_mm": ""},
+    ]
+    payload = b'{"daily":{"time":["2026-02-30","2026-03-01"]}}'
+    expected_hash = hashlib.sha256(payload).hexdigest()
+
+    first = gravar_raw_registros_parquet(
+        "chuva", colunas, registros, payload, raw_dir, load_date
+    )
+    expected_path = raw_dir / "chuva" / "data_carga=2026-12-29" / f"{expected_hash}.parquet"
+    assert first.caminho == expected_path
+    assert first.hash_sha256 == expected_hash
+    assert first.fonte == "chuva"
+    assert first.data_carga == load_date
+    assert expected_path.exists()
+
+    # Strings literais preservadas sem coerção de tipo
+    assert pq.read_table(expected_path).to_pylist() == registros
+
+    stat_before = first.caminho.stat()
+    second = gravar_raw_registros_parquet(
+        "chuva", colunas, registros, payload, raw_dir, load_date
+    )
+    stat_after = second.caminho.stat()
+    assert second.caminho == first.caminho
+    assert stat_after.st_ino == stat_before.st_ino
+    assert stat_after.st_mtime_ns == stat_before.st_mtime_ns
+
+    # Payload diferente no mesmo dia gera novo arquivo sem remover o anterior
+    novo_payload = b'{"daily":{"time":["2026-02-30","2026-03-02"]}}'
+    third = gravar_raw_registros_parquet(
+        "chuva", colunas, registros, novo_payload, raw_dir, load_date
+    )
+    partition = raw_dir / "chuva" / "data_carga=2026-12-29"
+    assert third.caminho != first.caminho
+    assert first.caminho.exists()
+    assert third.caminho.exists()
+    assert len(list(partition.glob("*.parquet"))) == 2
