@@ -36,6 +36,8 @@ def db_settings(tmp_path: Path, test_database_name: str) -> Iterator[Settings]:
         hmac_secret_key=TEST_HMAC_SECRET,
         data_input_dir=tmp_path / "input",
         raw_dir=tmp_path / "raw",
+        pbi_reader_user=base.pbi_reader_user,
+        pbi_reader_password=base.pbi_reader_password,
     )
     with psycopg.connect(settings.dsn, autocommit=True) as conn:
         for schema in ("dw", "quality", "staging"):

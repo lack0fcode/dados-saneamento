@@ -32,6 +32,7 @@ from saneamento.raw import (
     gravar_raw_registros_parquet,
     gravar_raw_xlsx_parquet,
 )
+from saneamento.security import provisionar_pbi_reader
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 SQL_DIR = PROJECT_ROOT / "sql"
@@ -85,6 +86,7 @@ def _aplicar_schema(settings: Settings) -> None:
     schema_sql = SCHEMA_SQL_PATH.read_text(encoding="utf-8")
     with psycopg.connect(settings.dsn, autocommit=True) as conn:
         conn.execute(schema_sql)
+    provisionar_pbi_reader(settings)
 
 
 def _iniciar_log_carga(log_conn: psycopg.Connection[tuple[object, ...]], data_carga: date) -> int:

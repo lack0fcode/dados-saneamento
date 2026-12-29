@@ -22,6 +22,8 @@ class Settings:
     open_meteo_latitude: float = -23.5505
     open_meteo_longitude: float = -46.6333
     open_meteo_timezone: str = "America/Sao_Paulo"
+    pbi_reader_user: str = "pbi_reader"
+    pbi_reader_password: str = "pbi_reader_dev"
 
     @property
     def dsn(self) -> str:
@@ -33,6 +35,16 @@ class Settings:
             password=self.postgres_password,
         )
 
+    @property
+    def pbi_reader_dsn(self) -> str:
+        return make_conninfo(
+            host=self.postgres_host,
+            port=self.postgres_port,
+            dbname=self.postgres_db,
+            user=self.pbi_reader_user,
+            password=self.pbi_reader_password,
+        )
+
 
 def load_settings() -> Settings:
     """Carrega configurações de variáveis de ambiente (com suporte a .env)."""
@@ -41,6 +53,14 @@ def load_settings() -> Settings:
     hmac_secret_key = os.getenv("HMAC_SECRET_KEY", "").strip()
     if not hmac_secret_key:
         raise ValueError("Variável de ambiente HMAC_SECRET_KEY é obrigatória")
+
+    pbi_reader_user = os.getenv("PBI_READER_USER", "pbi_reader").strip()
+    if not pbi_reader_user:
+        raise ValueError("Variável de ambiente PBI_READER_USER não pode ser vazia")
+
+    pbi_reader_password = os.getenv("PBI_READER_PASSWORD", "pbi_reader_dev").strip()
+    if not pbi_reader_password:
+        raise ValueError("Variável de ambiente PBI_READER_PASSWORD não pode ser vazia")
 
     return Settings(
         postgres_host=os.getenv("POSTGRES_HOST", "localhost"),
@@ -62,4 +82,6 @@ def load_settings() -> Settings:
         open_meteo_latitude=float(os.getenv("OPEN_METEO_LATITUDE", "-23.5505")),
         open_meteo_longitude=float(os.getenv("OPEN_METEO_LONGITUDE", "-46.6333")),
         open_meteo_timezone=os.getenv("OPEN_METEO_TIMEZONE", "America/Sao_Paulo").strip(),
+        pbi_reader_user=pbi_reader_user,
+        pbi_reader_password=pbi_reader_password,
     )
