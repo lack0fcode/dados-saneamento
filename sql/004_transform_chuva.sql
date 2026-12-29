@@ -26,9 +26,9 @@ validado AS (
                 THEN ARRAY['campo_obrigatorio', 'Campo obrigatório data_medicao ausente']
             WHEN precipitacao_txt IS NULL
                 THEN ARRAY['campo_obrigatorio', 'Campo obrigatório precipitacao_mm ausente']
-            WHEN precipitacao_num IS NULL OR precipitacao_num < 0
+            WHEN precipitacao_num IS NULL OR precipitacao_num < 0 OR precipitacao_num >= 1000000
                 THEN ARRAY['campo_obrigatorio', 'precipitacao_mm inválido ou negativo']
-            WHEN chuva_txt IS NOT NULL AND (chuva_num IS NULL OR chuva_num < 0)
+            WHEN chuva_txt IS NOT NULL AND (chuva_num IS NULL OR chuva_num < 0 OR chuva_num >= 1000000)
                 THEN ARRAY['campo_obrigatorio', 'chuva_mm inválido ou negativo']
             WHEN horas_txt IS NOT NULL
                 AND (horas_num IS NULL OR horas_num < 0 OR horas_num > 24)
@@ -55,10 +55,18 @@ SELECT
     linha_origem,
     data_medicao_txt,
     dt_medicao,
-    round(precipitacao_num, 2)::numeric(8, 2) AS precipitacao_mm,
-    CASE WHEN chuva_num IS NOT NULL THEN round(chuva_num, 2)::numeric(8, 2) ELSE NULL END AS chuva_mm,
     CASE
-        WHEN horas_num IS NOT NULL THEN round(horas_num, 2)::numeric(5, 2)
+        WHEN erro_base IS NULL THEN round(precipitacao_num, 2)::numeric(8, 2)
+        ELSE NULL
+    END AS precipitacao_mm,
+    CASE
+        WHEN erro_base IS NULL AND chuva_num IS NOT NULL
+            THEN round(chuva_num, 2)::numeric(8, 2)
+        ELSE NULL
+    END AS chuva_mm,
+    CASE
+        WHEN erro_base IS NULL AND horas_num IS NOT NULL
+            THEN round(horas_num, 2)::numeric(5, 2)
         ELSE NULL
     END AS horas_precipitacao,
     CASE

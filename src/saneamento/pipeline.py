@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -23,6 +24,13 @@ SCHEMA_SQL_PATH = SQL_DIR / "001_schema.sql"
 TRANSFORM_IMOVEIS_SQL_PATH = SQL_DIR / "002_transform_imoveis.sql"
 TRANSFORM_FATURAS_SQL_PATH = SQL_DIR / "003_transform_faturas.sql"
 TRANSFORM_CHUVA_SQL_PATH = SQL_DIR / "004_transform_chuva.sql"
+
+
+@dataclass(frozen=True)
+class ContagensFonte:
+    recebidos: int
+    aceitos: int
+    rejeitados: int
 
 
 @dataclass(frozen=True)
@@ -188,18 +196,13 @@ def _ler_linhas_staging_chuva(parquet_path: Path) -> list[tuple[object, ...]]:
     return linhas
 
 
-def _identificador_tabela(nome_qualificado: str) -> sql.Composed:
-    schema, tabela = nome_qualificado.split(".", maxsplit=1)
-    return sql.SQL("{}.{}").format(sql.Identifier(schema), sql.Identifier(tabela))
-
-
 def _obter_contagens_fonte(
     cur: psycopg.Cursor[tuple[object, ...]],
     carga_id: int,
     fonte: str,
-    staging_table: str,
-    dw_table: str,
-) -> tuple[int, int, int]:
+    staging_table: tuple[str, str],
+    dw_table: tuple[str, str],
+) -> ContagensFonte:
     query = sql.SQL(
         """
         SELECT
@@ -212,16 +215,22 @@ def _obter_contagens_fonte(
             )
         """
     ).format(
-        staging=_identificador_tabela(staging_table),
-        dw=_identificador_tabela(dw_table),
+        staging=sql.SQL("{}.{}").format(
+            sql.Identifier(staging_table[0]),
+            sql.Identifier(staging_table[1]),
+        ),
+        dw=sql.SQL("{}.{}").format(
+            sql.Identifier(dw_table[0]),
+            sql.Identifier(dw_table[1]),
+        ),
     )
     counts_row = cur.execute(query, (carga_id, fonte)).fetchone()
     if counts_row is None:
         raise RuntimeError(f"Não foi possível obter contagens da fonte {fonte}")
-    return (
-        int(str(counts_row[0])),
-        int(str(counts_row[1])),
-        int(str(counts_row[2])),
+    return ContagensFonte(
+        recebidos=int(str(counts_row[0])),
+        aceitos=int(str(counts_row[1])),
+        rejeitados=int(str(counts_row[2])),
     )
 
 
@@ -229,8 +238,8 @@ def executar_carga(
     settings: Settings,
     data_carga: date | None = None,
     input_imoveis_csv: Path | None = None,
-    input_faturas_csv: Path | None = None,
     chuva_fixture_path: Path | None = None,
+    chuva_fetcher: Callable[[str], bytes] | None = None,
     seed: int = 42,
 ) -> ResultadoCarga:
     """Executa a carga ponta a ponta (raw -> staging -> dw/quality).
@@ -242,44 +251,6 @@ def executar_carga(
       conexão separada, fora da transação principal.
     """
     data_execucao = data_carga or date.today()
-    imoveis_csv_path = (
-        input_imoveis_csv
-        if input_imoveis_csv is not None
-        else gerar_imoveis(settings.data_input_dir / "imoveis.csv", data_execucao, seed=seed)
-    )
-    faturas_csv_path = (
-        input_faturas_csv
-        if input_faturas_csv is not None
-        else gerar_faturas(
-            settings.data_input_dir / "faturas.csv",
-            imoveis_csv_path,
-            data_execucao,
-            seed=seed,
-        )
-    )
-    payload_chuva = obter_payload_chuva(
-        settings,
-        data_execucao,
-        fixture_path=chuva_fixture_path,
-    )
-    registros_chuva = extrair_registros_chuva(payload_chuva)
-    payload_chuva_canonico = serializar_payload_canonico(payload_chuva)
-
-    imoveis_artifact = gravar_raw_parquet(
-        "imoveis", imoveis_csv_path, settings.raw_dir, data_execucao
-    )
-    faturas_artifact = gravar_raw_parquet(
-        "faturas", faturas_csv_path, settings.raw_dir, data_execucao
-    )
-    chuva_artifact = gravar_raw_registros_parquet(
-        "chuva",
-        CHUVA_COLUNAS,
-        registros_chuva,
-        payload_chuva_canonico,
-        settings.raw_dir,
-        data_execucao,
-    )
-
     _aplicar_schema(settings)
     transform_imoveis_sql = TRANSFORM_IMOVEIS_SQL_PATH.read_text(encoding="utf-8")
     transform_faturas_sql = TRANSFORM_FATURAS_SQL_PATH.read_text(encoding="utf-8")
@@ -288,6 +259,43 @@ def executar_carga(
     with psycopg.connect(settings.dsn, autocommit=True) as log_conn:
         carga_id = _iniciar_log_carga(log_conn, data_execucao)
         try:
+            imoveis_csv_path = (
+                input_imoveis_csv
+                if input_imoveis_csv is not None
+                else gerar_imoveis(
+                    settings.data_input_dir / "imoveis.csv", data_execucao, seed=seed
+                )
+            )
+            faturas_csv_path = gerar_faturas(
+                settings.data_input_dir / "faturas.csv",
+                imoveis_csv_path,
+                data_execucao,
+                seed=seed,
+            )
+            payload_chuva = obter_payload_chuva(
+                settings,
+                data_execucao,
+                fixture_path=chuva_fixture_path,
+                fetcher=chuva_fetcher,
+            )
+            registros_chuva = extrair_registros_chuva(payload_chuva)
+            payload_chuva_canonico = serializar_payload_canonico(payload_chuva)
+
+            imoveis_artifact = gravar_raw_parquet(
+                "imoveis", imoveis_csv_path, settings.raw_dir, data_execucao
+            )
+            faturas_artifact = gravar_raw_parquet(
+                "faturas", faturas_csv_path, settings.raw_dir, data_execucao
+            )
+            chuva_artifact = gravar_raw_registros_parquet(
+                "chuva",
+                CHUVA_COLUNAS,
+                registros_chuva,
+                payload_chuva_canonico,
+                settings.raw_dir,
+                data_execucao,
+            )
+
             linhas_imoveis = _ler_linhas_staging_imoveis(
                 imoveis_artifact.caminho,
                 settings.hmac_secret_key,
@@ -360,13 +368,13 @@ def executar_carga(
                     cur.execute(transform_chuva_sql)
 
                     imoveis_counts = _obter_contagens_fonte(
-                        cur, carga_id, "imoveis", "staging.imoveis", "dw.dim_imovel"
+                        cur, carga_id, "imoveis", ("staging", "imoveis"), ("dw", "dim_imovel")
                     )
                     faturas_counts = _obter_contagens_fonte(
-                        cur, carga_id, "faturas", "staging.faturas", "dw.fato_fatura"
+                        cur, carga_id, "faturas", ("staging", "faturas"), ("dw", "fato_fatura")
                     )
                     chuva_counts = _obter_contagens_fonte(
-                        cur, carga_id, "chuva", "staging.chuva", "dw.fato_chuva"
+                        cur, carga_id, "chuva", ("staging", "chuva"), ("dw", "fato_chuva")
                     )
                 main_conn.commit()
         except Exception as exc:
@@ -378,25 +386,25 @@ def executar_carga(
                 fonte=imoveis_artifact.fonte,
                 hash_raw=imoveis_artifact.hash_sha256,
                 caminho_raw=imoveis_artifact.caminho,
-                recebidos=imoveis_counts[0],
-                aceitos=imoveis_counts[1],
-                rejeitados=imoveis_counts[2],
+                recebidos=imoveis_counts.recebidos,
+                aceitos=imoveis_counts.aceitos,
+                rejeitados=imoveis_counts.rejeitados,
             ),
             FonteResumo(
                 fonte=faturas_artifact.fonte,
                 hash_raw=faturas_artifact.hash_sha256,
                 caminho_raw=faturas_artifact.caminho,
-                recebidos=faturas_counts[0],
-                aceitos=faturas_counts[1],
-                rejeitados=faturas_counts[2],
+                recebidos=faturas_counts.recebidos,
+                aceitos=faturas_counts.aceitos,
+                rejeitados=faturas_counts.rejeitados,
             ),
             FonteResumo(
                 fonte=chuva_artifact.fonte,
                 hash_raw=chuva_artifact.hash_sha256,
                 caminho_raw=chuva_artifact.caminho,
-                recebidos=chuva_counts[0],
-                aceitos=chuva_counts[1],
-                rejeitados=chuva_counts[2],
+                recebidos=chuva_counts.recebidos,
+                aceitos=chuva_counts.aceitos,
+                rejeitados=chuva_counts.rejeitados,
             ),
         ]
         _registrar_sucesso(log_conn, carga_id, resumos)

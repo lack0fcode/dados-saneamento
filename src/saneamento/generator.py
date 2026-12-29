@@ -289,6 +289,7 @@ def _classificar_imoveis_csv(
             assert dt_cad is not None
             imoveis_validos.append((imovel_id, categoria, dt_cad, dt_inat))
 
+    imoveis_rejeitaveis = [iid for iid in imoveis_rejeitaveis if iid not in ids_vistos]
     return imoveis_validos, imoveis_rejeitaveis
 
 
@@ -364,8 +365,8 @@ def _montar_erros_faturas(
 
     # 4 data_incoerente
     dt_emissao_base = mes_base.isoformat()
-    dt_emissao_antes = (mes_base + timedelta(days=5)).isoformat()
-    dt_venc_antes = (mes_base + timedelta(days=2)).isoformat()
+    dt_emissao_dia_05 = (mes_base + timedelta(days=5)).isoformat()
+    dt_venc_dia_02 = (mes_base + timedelta(days=2)).isoformat()
     dt_pag_futura = (data_referencia + timedelta(days=10)).isoformat()
     dt_venc_ok = (mes_base + timedelta(days=15)).isoformat()
 
@@ -375,8 +376,8 @@ def _montar_erros_faturas(
         (
             "FAT-ERR-DAT-003",
             mes_base.strftime("%Y-%m"),
-            dt_emissao_antes,
-            dt_venc_antes,
+            dt_emissao_dia_05,
+            dt_venc_dia_02,
             "",
             "em_aberto",
         ),

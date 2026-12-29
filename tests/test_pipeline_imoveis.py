@@ -10,7 +10,6 @@ from saneamento.crypto import pseudonimizar_cpf
 from saneamento.pipeline import executar_carga
 
 LOAD_DATE = date(2026, 12, 29)
-TEST_HMAC_SECRET = "chave-secreta-somente-teste-integracao"
 
 
 def test_executar_carga_imoveis_end_to_end(db_settings: Settings) -> None:
@@ -200,7 +199,7 @@ def test_executar_carga_enforces_lgpd_in_staging_dw_and_quality(
         )
 
     resultado = executar_carga(db_settings, data_carga=LOAD_DATE, input_imoveis_csv=sample_csv)
-    expected_hmac = pseudonimizar_cpf(raw_cpf, TEST_HMAC_SECRET)
+    expected_hmac = pseudonimizar_cpf(raw_cpf, db_settings.hmac_secret_key)
 
     with psycopg.connect(db_settings.dsn) as conn:
         staging_cols = {

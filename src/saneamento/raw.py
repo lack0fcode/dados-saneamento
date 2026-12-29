@@ -33,14 +33,9 @@ def _csv_para_tabela_strings(source_csv: Path) -> pa.Table:
         reader = csv.DictReader(handle)
         if reader.fieldnames is None:
             raise ValueError(f"Arquivo CSV sem cabeçalho: {source_csv}")
-        colunas: dict[str, list[str]] = {campo: [] for campo in reader.fieldnames}
-        for linha in reader:
-            for campo in reader.fieldnames:
-                valor = linha.get(campo)
-                colunas[campo].append("" if valor is None else valor)
-
-    schema = pa.schema([(campo, pa.string()) for campo in reader.fieldnames])
-    return pa.table(colunas, schema=schema)
+        colunas = tuple(reader.fieldnames)
+        registros = list(reader)
+    return _registros_para_tabela_strings(colunas, registros)
 
 
 def _registros_para_tabela_strings(

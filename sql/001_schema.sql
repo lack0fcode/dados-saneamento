@@ -48,11 +48,16 @@ IMMUTABLE
 AS $$
 DECLARE
     limpo TEXT := btrim(valor);
+    resultado NUMERIC;
 BEGIN
     IF limpo IS NULL OR limpo = '' THEN
         RETURN NULL;
     END IF;
-    RETURN limpo::numeric;
+    IF lower(limpo) IN ('nan', 'infinity', '+infinity', '-infinity', 'inf', '+inf', '-inf') THEN
+        RETURN NULL;
+    END IF;
+    resultado := limpo::numeric;
+    RETURN resultado;
 EXCEPTION
     WHEN others THEN
         RETURN NULL;

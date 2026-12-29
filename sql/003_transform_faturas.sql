@@ -45,11 +45,11 @@ validado AS (
                 THEN ARRAY['campo_obrigatorio', 'Campo obrigatório data_vencimento ausente']
             WHEN volume_txt IS NULL
                 THEN ARRAY['campo_obrigatorio', 'Campo obrigatório volume_faturado_m3 ausente']
-            WHEN volume_num IS NULL OR volume_num < 0
+            WHEN volume_num IS NULL OR volume_num < 0 OR volume_num >= 100000000
                 THEN ARRAY['campo_obrigatorio', 'volume_faturado_m3 inválido ou negativo']
             WHEN valor_txt IS NULL
                 THEN ARRAY['campo_obrigatorio', 'Campo obrigatório valor_fatura ausente']
-            WHEN valor_num IS NULL OR valor_num < 0
+            WHEN valor_num IS NULL OR valor_num < 0 OR valor_num >= 10000000000
                 THEN ARRAY['campo_obrigatorio', 'valor_fatura inválido ou negativo']
             WHEN status_norm IS NULL
                 THEN ARRAY['campo_obrigatorio', 'Campo obrigatório status_pagamento ausente']
@@ -116,8 +116,14 @@ SELECT
     dt_emissao,
     dt_vencimento,
     dt_pagamento,
-    round(volume_num, 2)::numeric(10, 2) AS volume_faturado_m3,
-    round(valor_num, 2)::numeric(12, 2) AS valor_fatura,
+    CASE
+        WHEN erro_base IS NULL THEN round(volume_num, 2)::numeric(10, 2)
+        ELSE NULL
+    END AS volume_faturado_m3,
+    CASE
+        WHEN erro_base IS NULL THEN round(valor_num, 2)::numeric(12, 2)
+        ELSE NULL
+    END AS valor_fatura,
     status_norm AS status_pagamento,
     CASE
         WHEN erro_base IS NOT NULL THEN erro_base[1]

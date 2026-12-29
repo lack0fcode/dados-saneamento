@@ -1,8 +1,10 @@
 import json
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
 import psycopg
+import pytest
 
 from saneamento.config import Settings
 from saneamento.pipeline import executar_carga
@@ -168,4 +170,143 @@ def test_executar_carga_chuva_with_custom_fixture_rejects_one_row_per_error(
         ("2026-12-28", "duplicado"),
         ("2026-12-29", "campo_obrigatorio"),
         ("2026-02-30", "data_incoerente"),
+    ]
+
+
+def test_executar_carga_chuva_rejects_non_finite_and_overflow_numeric_values(
+    db_settings: Settings,
+    tmp_path: Path,
+) -> None:
+    custom_fixture = tmp_path / "nan_overflow_chuva.json"
+    custom_fixture.write_text(
+        json.dumps(
+            {
+                "latitude": -23.5505,
+                "longitude": -46.6333,
+                "timezone": "America/Sao_Paulo",
+                "daily": {
+                    "time": ["2026-12-27", "2026-12-28", "2026-12-29"],
+                    "precipitation_sum": [10.0, "NaN", "1e12"],
+                    "rain_sum": [10.0, 0.0, 0.0],
+                    "precipitation_hours": [2.0, 0.0, 0.0],
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    resultado = executar_carga(
+        db_settings,
+        data_carga=LOAD_DATE,
+        chuva_fixture_path=custom_fixture,
+        seed=42,
+    )
+    chuva = resultado.fontes["chuva"]
+    assert (chuva.recebidos, chuva.aceitos, chuva.rejeitados) == (3, 1, 2)
+
+    with psycopg.connect(db_settings.dsn) as conn:
+        rejeitados = conn.execute(
+            """
+            SELECT registro_identificador, motivo
+            FROM quality.rejeitados
+            WHERE carga_id = %s AND fonte = 'chuva'
+            ORDER BY id
+            """,
+            (resultado.carga_id,),
+        ).fetchall()
+
+    assert rejeitados == [
+        ("2026-12-28", "campo_obrigatorio"),
+        ("2026-12-29", "campo_obrigatorio"),
+    ]
+
+
+def test_executar_carga_chuva_api_mode_end_to_end_with_mock_fetcher(
+    db_settings: Settings,
+) -> None:
+    api_settings = replace(db_settings, chuva_modo="api")
+
+    def fake_fetcher(_url: str) -> bytes:
+        return json.dumps(
+            {
+                "latitude": -23.5505,
+                "longitude": -46.6333,
+                "generationtime_ms": 0.42,
+                "timezone": "America/Sao_Paulo",
+                "daily": {
+                    "time": ["2026-12-28", "2026-12-29"],
+                    "precipitation_sum": [5.5, 0.0],
+                    "rain_sum": [5.5, 0.0],
+                    "precipitation_hours": [1.0, 0.0],
+                },
+            }
+        ).encode("utf-8")
+
+    resultado = executar_carga(
+        api_settings,
+        data_carga=LOAD_DATE,
+        chuva_fetcher=fake_fetcher,
+        seed=42,
+    )
+    chuva = resultado.fontes["chuva"]
+    assert (chuva.recebidos, chuva.aceitos, chuva.rejeitados) == (2, 2, 0)
+    assert chuva.caminho_raw.exists()
+
+
+def test_executar_carga_chuva_rolls_back_and_logs_extraction_failure(
+    db_settings: Settings,
+) -> None:
+    first = executar_carga(db_settings, data_carga=LOAD_DATE, seed=42)
+
+    with psycopg.connect(db_settings.dsn) as conn:
+        fato_before = conn.execute(
+            "SELECT COUNT(*)::integer FROM dw.fato_chuva"
+        ).fetchone()
+        conn.execute(
+            """
+            CREATE OR REPLACE FUNCTION quality.falhar_insert_chuva_teste()
+            RETURNS trigger AS $$
+            BEGIN
+                IF NEW.fonte = 'chuva' THEN
+                    RAISE EXCEPTION 'falha simulada na carga de chuva';
+                END IF;
+                RETURN NEW;
+            END;
+            $$ LANGUAGE plpgsql;
+            CREATE TRIGGER trg_falhar_insert_chuva_teste
+            BEFORE INSERT ON quality.rejeitados
+            FOR EACH ROW EXECUTE FUNCTION quality.falhar_insert_chuva_teste();
+            """
+        )
+        conn.commit()
+
+    try:
+        with pytest.raises(psycopg.errors.RaiseException, match="falha simulada"):
+            executar_carga(db_settings, data_carga=LOAD_DATE, seed=42)
+    finally:
+        with psycopg.connect(db_settings.dsn) as conn:
+            conn.execute(
+                "DROP TRIGGER IF EXISTS trg_falhar_insert_chuva_teste ON quality.rejeitados"
+            )
+            conn.execute("DROP FUNCTION IF EXISTS quality.falhar_insert_chuva_teste()")
+            conn.commit()
+
+    # Falha na extração (modo inválido) também deve registrar 'falha' em quality.log_cargas
+    invalid_settings = replace(db_settings, chuva_modo="invalido")
+    with pytest.raises(ValueError, match="CHUVA_MODO"):
+        executar_carga(invalid_settings, data_carga=LOAD_DATE, seed=42)
+
+    with psycopg.connect(db_settings.dsn) as conn:
+        fato_after = conn.execute(
+            "SELECT COUNT(*)::integer FROM dw.fato_chuva"
+        ).fetchone()
+        logs = conn.execute(
+            "SELECT carga_id, status FROM quality.log_cargas ORDER BY carga_id"
+        ).fetchall()
+
+    assert fato_after == fato_before
+    assert logs == [
+        (first.carga_id, "sucesso"),
+        (first.carga_id + 1, "falha"),
+        (first.carga_id + 2, "falha"),
     ]
