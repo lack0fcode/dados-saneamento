@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Gerencial | Central de Dados de Esgoto e Atendimento</title>
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/vendor/chart.umd.min.js" defer></script>
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <a href="#titulo-principal" class="skip-link visually-hidden">Ir para o conteúdo principal</a>
+
+  <header class="app-header">
+    <div class="container header-inner">
+      <div class="brand-block">
+        <p class="eyebrow">Dados fictícios · Painel complementar ao Power BI · Somente leitura via <code>pbi_reader</code></p>
+        <h1 id="titulo-principal" tabindex="-1">Central de Dados de Esgoto e Atendimento</h1>
+      </div>
+
+      <div class="header-actions">
+        <div id="status-carga" class="status-pill" data-estado="carregando" role="status" aria-live="polite">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="status-carga-texto">Verificando última Carga…</span>
+        </div>
+        <button type="button" id="btn-atualizar" class="btn-refresh">
+          Atualizar dados
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="conteudo-principal" class="container app-main">
+    <section id="banner-estado" class="banner banner-info" role="status" aria-live="polite" hidden>
+      <div class="banner-content">
+        <h2 id="banner-estado-titulo" class="banner-title">Base ainda não carregada</h2>
+        <p id="banner-estado-mensagem" class="banner-text"></p>
+      </div>
+      <div class="banner-command">
+        <span class="banner-command-label">Execute no terminal:</span>
+        <code id="banner-estado-comando">make run</code>
+      </div>
+    </section>
+
+    <section id="banner-alerta-falha" class="banner banner-warning" role="alert" hidden>
+      <div class="banner-content">
+        <h2 class="banner-title">A última Carga falhou</h2>
+        <p id="banner-alerta-falha-mensagem" class="banner-text"></p>
+      </div>
+    </section>
+
+    <section id="resumo-filtros" class="meta-strip" aria-label="Metadados de filtros disponíveis" hidden>
+      <dl class="meta-grid">
+        <div class="meta-item">
+          <dt>Data de Referência</dt>
+          <dd id="meta-data-referencia">—</dd>
+        </div>
+        <div class="meta-item">
+          <dt>Período coberto</dt>
+          <dd id="meta-periodo">—</dd>
+        </div>
+        <div class="meta-item">
+          <dt>Bairros</dt>
+          <dd id="meta-bairros">—</dd>
+        </div>
+        <div class="meta-item">
+          <dt>Categorias</dt>
+          <dd id="meta-categorias">—</dd>
+        </div>
+        <div class="meta-item">
+          <dt>Serviços</dt>
+          <dd id="meta-servicos">—</dd>
+        </div>
+        <div class="meta-item">
+          <dt>Fontes na Carga</dt>
+          <dd id="meta-fontes">—</dd>
+        </div>
+      </dl>
+    </section>
+
+    <div class="tabs-shell">
+      <div class="tablist" role="tablist" aria-label="Visões analíticas">
+        <button
+          type="button"
+          role="tab"
+          id="tab-gerencial"
+          class="tab-button"
+          aria-selected="true"
+          tabindex="0"
+          data-tab="gerencial"
+          data-title="Gerencial"
+        >
+          Gerencial
+        </button>
+        <button
+          type="button"
+          role="tab"
+          id="tab-operacional"
+          class="tab-button"
+          aria-selected="false"
+          tabindex="-1"
+          data-tab="operacional"
+          data-title="Operacional"
+        >
+          Operacional
+        </button>
+        <button
+          type="button"
+          role="tab"
+          id="tab-qualidade"
+          class="tab-button"
+          aria-selected="false"
+          tabindex="-1"
+          data-tab="qualidade"
+          data-title="Qualidade"
+        >
+          Qualidade
+        </button>
+        <button
+          type="button"
+          role="tab"
+          id="tab-governanca"
+          class="tab-button"
+          aria-selected="false"
+          tabindex="-1"
+          data-tab="governanca"
+          data-title="Verificação & Governança"
+        >
+          Verificação &amp; Governança
+        </button>
+      </div>
+
+      <div class="tabpanels-stack">
+        <section
+          role="tabpanel"
+          id="panel-gerencial"
+          aria-labelledby="tab-gerencial"
+          tabindex="0"
+        >
+          <div class="panel-body">
+            <div class="panel-card">
+              <h2>Visão Gerencial</h2>
+              <p class="panel-lead">
+                Acompanhamento dos KPIs executivos do serviço de esgoto e atendimento com paridade às
+                consultas oficiais em <code>sql/kpis/</code>.
+              </p>
+              <ul class="scope-list">
+                <li>OS no prazo (%) e evolução mensal de Ordens de Serviço concluídas</li>
+                <li>Tempo médio de atendimento por Serviço comparado ao prazo padrão</li>
+                <li>Backlog na Data de Referência (<code>aberta</code> vs. <code>em_andamento</code>)</li>
+                <li>Reincidência (%) em janela de 30 dias corridos e Reclamações por mil Imóveis ativos</li>
+              </ul>
+              <p id="panel-gerencial-meta" class="panel-footnote">
+                Estrutura pronta para receber os visuais gerenciais sobre os dados de <code>dw</code>.
+              </p>
+            </div>
+          </div>
+        </section>
+
+        <section
+          role="tabpanel"
+          id="panel-operacional"
+          aria-labelledby="tab-operacional"
+          hidden="until-found"
+        >
+          <div class="panel-body">
+            <div class="panel-card">
+              <h2>Visão Operacional</h2>
+              <p class="panel-lead">
+                Priorização de campo por bairro, investigação de Imóveis críticos com Reincidência e
+                correlação diária entre Chamados e precipitação.
+              </p>
+              <ul class="scope-list">
+                <li>Vazamentos e entupimentos por bairro (excluindo Ordens de Serviço canceladas)</li>
+                <li>Série diária combinada de chuva (mm) vs. Chamados com filtro por tipo</li>
+                <li>Listagem pesquisável de Imóveis com Reincidência por Serviço</li>
+              </ul>
+              <p id="panel-operacional-meta" class="panel-footnote">
+                Estrutura pronta para receber os visuais operacionais sobre os dados de <code>dw</code>.
+              </p>
+            </div>
+          </div>
+        </section>
+
+        <section
+          role="tabpanel"
+          id="panel-qualidade"
+          aria-labelledby="tab-qualidade"
+          hidden="until-found"
+        >
+          <div class="panel-body">
+            <div class="panel-card">
+              <h2>Qualidade</h2>
+              <p class="panel-lead">
+                Auditoria da taxa de rejeição, detalhamento de Registros Rejeitados da última Carga
+                com sucesso e histórico completo de Cargas (incluindo falhas, conforme ADR 0002).
+              </p>
+              <ul class="scope-list">
+                <li>Matriz consolidada e por Fonte validando <code>recebidos = aceitos + rejeitados</code></li>
+                <li>Distribuição de Registros Rejeitados por motivo canônico</li>
+                <li>Histórico completo de execuções em <code>quality.log_cargas</code></li>
+              </ul>
+              <p id="panel-qualidade-meta" class="panel-footnote">
+                Visão isolada dos filtros de período do <code>dw</code> para nunca ocultar Cargas ou rejeições.
+              </p>
+            </div>
+          </div>
+        </section>
+
+        <section
+          role="tabpanel"
+          id="panel-governanca"
+          aria-labelledby="tab-governanca"
+          hidden="until-found"
+        >
+          <div class="panel-body">
+            <div class="panel-card">
+              <h2>Verificação &amp; Governança</h2>
+              <p class="panel-lead">
+                Comprovação ao vivo da fronteira LGPD via <code>pbi_reader</code>, saúde do modelo
+                estrela, evidência técnica de Faturas e acesso às 11 consultas em <code>sql/kpis/</code>.
+              </p>
+              <ul class="scope-list">
+                <li>Auditoria LGPD ao vivo: somente leitura em <code>dw</code>/<code>quality</code> e ausência de dados pessoais</li>
+                <li>Contagens de tabelas, intervalo de datas, status cadastral de Imóveis e catálogo de Serviços</li>
+                <li>Evidência técnica ERP (<code>dw.fato_fatura</code>) separada dos KPIs gerenciais do PRD</li>
+                <li>Inspeção e cópia rápida das 11 consultas oficiais de conferência SQL</li>
+              </ul>
+              <p id="panel-governanca-meta" class="panel-footnote">
+                Conectado exclusivamente com credencial somente leitura sobre os schemas <code>dw</code> e <code>quality</code>.
+              </p>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <footer class="app-footer">
+    <div class="container footer-inner">
+      <p>App web local complementar à especificação em <code>powerbi/especificacao_dashboard.md</code>.</p>
+      <p id="status-chartjs" class="footer-meta">Verificando biblioteca gráfica local…</p>
+    </div>
+  </footer>
+</body>
+</html>

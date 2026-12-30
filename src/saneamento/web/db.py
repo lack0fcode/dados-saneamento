@@ -1,0 +1,370 @@
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Literal
+
+import psycopg
+
+from saneamento.config import WebSettings
+from saneamento.web.schemas import (
+    EstadoBanco,
+    FiltrosResponse,
+    PeriodoFiltro,
+    ResumoCargaGeral,
+    ResumoCargaSucesso,
+    ServicoFiltro,
+    StatusResponse,
+)
+
+COMANDO_CARGA = "make run"
+
+MOTIVOS_REJEICAO_CANONICOS: tuple[str, ...] = (
+    "campo_obrigatorio",
+    "chave_inexistente",
+    "data_incoerente",
+    "duplicado",
+)
+
+MENSAGEM_SEM_CARGA = (
+    "Nenhuma carga com status sucesso foi encontrada. "
+    "Execute `make run` para carregar os dados iniciais."
+)
+
+
+@contextmanager
+def open_reader_connection(
+    settings: WebSettings,
+) -> Iterator[psycopg.Connection[tuple[object, ...]]]:
+    """Abre conexão somente leitura exclusivamente com o usuário pbi_reader."""
+    with psycopg.connect(settings.pbi_reader_dsn, connect_timeout=3) as conn:
+        conn.read_only = True
+        yield conn
+
+
+def _classificar_erro_banco(
+    exc: psycopg.Error,
+) -> tuple[Literal["nao_inicializado", "banco_indisponivel"], str]:
+    if isinstance(
+        exc,
+        (
+            psycopg.errors.UndefinedTable,
+            psycopg.errors.InvalidSchemaName,
+            psycopg.errors.InsufficientPrivilege,
+        ),
+    ):
+        return (
+            "nao_inicializado",
+            "O banco de dados ainda não foi inicializado com os schemas analíticos. "
+            "Execute `make run` para criar as tabelas e carregar os dados.",
+        )
+
+    if isinstance(exc, psycopg.OperationalError):
+        texto = str(exc).lower()
+        if any(
+            termo in texto
+            for termo in ("does not exist", "authentication failed", "password", "role")
+        ):
+            return (
+                "nao_inicializado",
+                "O usuário somente leitura pbi_reader ou o banco ainda não foi inicializado. "
+                "Execute `make run` para preparar o ambiente e carregar os dados.",
+            )
+        return (
+            "banco_indisponivel",
+            "Não foi possível conectar ao PostgreSQL. "
+            "Verifique se o banco está ativo e execute `make run`.",
+        )
+
+    return (
+        "banco_indisponivel",
+        "Não foi possível consultar o PostgreSQL. "
+        "Verifique o ambiente e execute `make run`.",
+    )
+
+
+def _status_erro(estado: EstadoBanco, mensagem: str) -> StatusResponse:
+    return StatusResponse(
+        pronto=False,
+        estado=estado,
+        ultima_carga_sucesso=None,
+        ultima_carga_geral=None,
+        alerta_ultima_carga_falhou=False,
+        data_referencia_padrao=None,
+        mensagem=mensagem,
+        comando_sugerido=COMANDO_CARGA,
+    )
+
+
+def _filtros_vazios(estado: EstadoBanco, mensagem: str) -> FiltrosResponse:
+    return FiltrosResponse(
+        pronto=False,
+        estado=estado,
+        data_referencia_padrao=None,
+        periodo=PeriodoFiltro(data_min=None, data_max=None, meses=[]),
+        bairros=[],
+        categorias=[],
+        servicos=[],
+        tipos_chamado=[],
+        fontes=[],
+        motivos_rejeicao=[],
+        mensagem=mensagem,
+        comando_sugerido=COMANDO_CARGA,
+    )
+
+
+def _as_int(valor: object) -> int:
+    if isinstance(valor, bool):
+        return int(valor)
+    if isinstance(valor, (int, Decimal)):
+        return int(valor)
+    return 0
+
+
+def _as_optional_float(valor: object) -> float | None:
+    if isinstance(valor, (int, float, Decimal)):
+        return float(valor)
+    return None
+
+
+def _buscar_ultima_carga_sucesso(
+    conn: psycopg.Connection[tuple[object, ...]],
+) -> ResumoCargaSucesso | None:
+    row = conn.execute(
+        """
+        SELECT
+            c.carga_id,
+            c.data_carga,
+            c.iniciada_em,
+            c.finalizada_em,
+            c.status,
+            COALESCE(SUM(f.recebidos), 0)::integer AS total_recebidos,
+            COALESCE(SUM(f.aceitos), 0)::integer AS total_aceitos,
+            COALESCE(SUM(f.rejeitados), 0)::integer AS total_rejeitados,
+            ROUND(
+                (100.0 * SUM(f.rejeitados) / NULLIF(SUM(f.recebidos), 0))::numeric,
+                2
+            ) AS taxa_rejeicao_pct
+        FROM quality.log_cargas AS c
+        LEFT JOIN quality.log_cargas_fontes AS f
+            ON f.carga_id = c.carga_id
+        WHERE c.status = 'sucesso'
+        GROUP BY
+            c.carga_id,
+            c.data_carga,
+            c.iniciada_em,
+            c.finalizada_em,
+            c.status
+        ORDER BY c.carga_id DESC
+        LIMIT 1
+        """
+    ).fetchone()
+    if row is None:
+        return None
+    (
+        carga_id,
+        data_carga,
+        iniciada_em,
+        finalizada_em,
+        status,
+        total_recebidos,
+        total_aceitos,
+        total_rejeitados,
+        taxa_rejeicao_pct,
+    ) = row
+    assert isinstance(data_carga, date)
+    assert isinstance(iniciada_em, datetime)
+    assert finalizada_em is None or isinstance(finalizada_em, datetime)
+    return ResumoCargaSucesso(
+        carga_id=_as_int(carga_id),
+        data_carga=data_carga,
+        iniciada_em=iniciada_em,
+        finalizada_em=finalizada_em,
+        status=str(status),
+        total_recebidos=_as_int(total_recebidos),
+        total_aceitos=_as_int(total_aceitos),
+        total_rejeitados=_as_int(total_rejeitados),
+        taxa_rejeicao_pct=_as_optional_float(taxa_rejeicao_pct),
+    )
+
+
+def _buscar_ultima_carga_geral(
+    conn: psycopg.Connection[tuple[object, ...]],
+) -> ResumoCargaGeral | None:
+    row = conn.execute(
+        """
+        SELECT
+            carga_id,
+            data_carga,
+            iniciada_em,
+            finalizada_em,
+            status,
+            mensagem_erro
+        FROM quality.log_cargas
+        ORDER BY carga_id DESC
+        LIMIT 1
+        """
+    ).fetchone()
+    if row is None:
+        return None
+    carga_id, data_carga, iniciada_em, finalizada_em, status, mensagem_erro = row
+    assert isinstance(data_carga, date)
+    assert isinstance(iniciada_em, datetime)
+    assert finalizada_em is None or isinstance(finalizada_em, datetime)
+    return ResumoCargaGeral(
+        carga_id=_as_int(carga_id),
+        data_carga=data_carga,
+        iniciada_em=iniciada_em,
+        finalizada_em=finalizada_em,
+        status=str(status),
+        mensagem_erro=None if mensagem_erro is None else str(mensagem_erro),
+    )
+
+
+def obter_status_cargas(settings: WebSettings) -> StatusResponse:
+    """Retorna o status consolidado da última carga bem-sucedida e da última execução geral."""
+    try:
+        with open_reader_connection(settings) as conn:
+            ultima_sucesso = _buscar_ultima_carga_sucesso(conn)
+            ultima_geral = _buscar_ultima_carga_geral(conn)
+    except psycopg.Error as exc:
+        estado, mensagem = _classificar_erro_banco(exc)
+        return _status_erro(estado, mensagem)
+
+    alerta_falha = ultima_geral is not None and ultima_geral.status == "falha"
+    if ultima_sucesso is None:
+        return StatusResponse(
+            pronto=False,
+            estado="sem_carga",
+            ultima_carga_sucesso=None,
+            ultima_carga_geral=ultima_geral,
+            alerta_ultima_carga_falhou=alerta_falha,
+            data_referencia_padrao=None,
+            mensagem=MENSAGEM_SEM_CARGA,
+            comando_sugerido=COMANDO_CARGA,
+        )
+
+    return StatusResponse(
+        pronto=True,
+        estado="pronto",
+        ultima_carga_sucesso=ultima_sucesso,
+        ultima_carga_geral=ultima_geral,
+        alerta_ultima_carga_falhou=alerta_falha,
+        data_referencia_padrao=ultima_sucesso.data_carga,
+        mensagem=None,
+        comando_sugerido=None,
+    )
+
+
+def obter_metadados_filtros(settings: WebSettings) -> FiltrosResponse:
+    """Retorna metadados disponíveis para os filtros das visões analíticas."""
+    try:
+        with open_reader_connection(settings) as conn:
+            ultima_sucesso = _buscar_ultima_carga_sucesso(conn)
+            if ultima_sucesso is None:
+                return _filtros_vazios("sem_carga", MENSAGEM_SEM_CARGA)
+
+            periodo_row = conn.execute(
+                """
+                SELECT MIN(data_abertura), MAX(data_abertura)
+                FROM (
+                    SELECT data_abertura::date AS data_abertura
+                    FROM dw.fato_ordem_servico
+                    UNION ALL
+                    SELECT data_abertura
+                    FROM dw.fato_chamado
+                    UNION ALL
+                    SELECT data
+                    FROM dw.fato_chuva
+                ) AS datas
+                """
+            ).fetchone()
+            data_min: date | None = None
+            data_max: date | None = None
+            if periodo_row is not None:
+                raw_min, raw_max = periodo_row
+                if isinstance(raw_min, date):
+                    data_min = raw_min
+                if isinstance(raw_max, date):
+                    data_max = raw_max
+
+            meses_rows = conn.execute(
+                """
+                SELECT DISTINCT TO_CHAR(data_abertura, 'YYYY-MM') AS ano_mes
+                FROM (
+                    SELECT data_abertura::date AS data_abertura
+                    FROM dw.fato_ordem_servico
+                    UNION ALL
+                    SELECT data_abertura
+                    FROM dw.fato_chamado
+                    UNION ALL
+                    SELECT data
+                    FROM dw.fato_chuva
+                ) AS datas
+                ORDER BY ano_mes
+                """
+            ).fetchall()
+            meses = [str(row[0]) for row in meses_rows if row[0] is not None]
+
+            bairros = [
+                str(row[0])
+                for row in conn.execute(
+                    "SELECT DISTINCT bairro FROM dw.dim_imovel ORDER BY bairro"
+                ).fetchall()
+            ]
+            categorias = [
+                str(row[0])
+                for row in conn.execute(
+                    "SELECT DISTINCT categoria FROM dw.dim_imovel ORDER BY categoria"
+                ).fetchall()
+            ]
+            servicos = [
+                ServicoFiltro(
+                    servico_id=str(servico_id),
+                    nome=str(nome),
+                    prazo_horas=_as_int(prazo_horas),
+                )
+                for servico_id, nome, prazo_horas in conn.execute(
+                    """
+                    SELECT servico_id, nome, prazo_horas
+                    FROM dw.dim_servico
+                    ORDER BY nome
+                    """
+                ).fetchall()
+            ]
+            tipos_chamado = [
+                str(row[0])
+                for row in conn.execute(
+                    "SELECT DISTINCT tipo FROM dw.fato_chamado ORDER BY tipo"
+                ).fetchall()
+            ]
+            fontes = [
+                str(row[0])
+                for row in conn.execute(
+                    """
+                    SELECT DISTINCT fonte
+                    FROM quality.log_cargas_fontes
+                    WHERE carga_id = %s
+                    ORDER BY fonte
+                    """,
+                    (ultima_sucesso.carga_id,),
+                ).fetchall()
+            ]
+    except psycopg.Error as exc:
+        estado, mensagem = _classificar_erro_banco(exc)
+        return _filtros_vazios(estado, mensagem)
+
+    return FiltrosResponse(
+        pronto=True,
+        estado="pronto",
+        data_referencia_padrao=ultima_sucesso.data_carga,
+        periodo=PeriodoFiltro(data_min=data_min, data_max=data_max, meses=meses),
+        bairros=bairros,
+        categorias=categorias,
+        servicos=servicos,
+        tipos_chamado=tipos_chamado,
+        fontes=fontes,
+        motivos_rejeicao=list(MOTIVOS_REJEICAO_CANONICOS),
+        mensagem=None,
+        comando_sugerido=None,
+    )
