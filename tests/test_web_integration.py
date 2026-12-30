@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from datetime import date
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs
 
 import psycopg
 import pytest
@@ -185,6 +186,21 @@ def test_all_web_routes_integrate_consistently_after_real_carga(
         == op_filt["kpis"]["os_reincidentes"]["total_reincidencias"]
     )
 
+    # Qualidade ignora filtros do dw enviados via query string
+    qual_com_dw_resp = client.get(
+        "/api/qualidade",
+        params={
+            "bairro": bairro_sel,
+            "servico_id": servico_sel,
+            "data_inicio": "2026-01-01",
+            "data_fim": "2026-01-31",
+        },
+    )
+    assert qual_com_dw_resp.status_code == 200
+    qual_com_dw = qual_com_dw_resp.json()
+    assert qual_com_dw["kpis"] == qualidade["kpis"]
+    assert qual_com_dw["taxa_rejeicao_por_fonte"] == qualidade["taxa_rejeicao_por_fonte"]
+
 
 class _ThreadedUvicornServer(uvicorn.Server):
     def install_signal_handlers(self) -> None:
@@ -339,7 +355,6 @@ globalThis.console = {
 };
 
 let domReady = null;
-const docListeners = new Map();
 globalThis.document = {
   title: "",
   body: makeElement("body", "BODY"),
@@ -350,10 +365,7 @@ globalThis.document = {
   addEventListener: (ev, fn) => {
     if (ev === "DOMContentLoaded") {
       domReady = fn;
-      return;
     }
-    if (!docListeners.has(ev)) docListeners.set(ev, []);
-    docListeners.get(ev).push(fn);
   },
 };
 
@@ -463,8 +475,12 @@ const servicosOpcoes = elements["filtro-gerencial-servico"].children
 const bairroA = bairrosOpcoes[0];
 const bairroB = bairrosOpcoes[1];
 const servicoA = servicosOpcoes[0];
+const dataInicio = elements["filtro-gerencial-inicio"].min || "2026-01-01";
+const dataFim = elements["filtro-gerencial-fim"].max || "2026-12-31";
 
 // Gerencial -> Operacional
+elements["filtro-gerencial-inicio"].value = dataInicio;
+elements["filtro-gerencial-fim"].value = dataFim;
 elements["filtro-gerencial-bairro"].value = bairroA;
 elements["filtro-gerencial-servico"].value = servicoA;
 elements["filtro-gerencial-categoria"].value = "residencial";
@@ -483,6 +499,8 @@ await waitFor(
 const opReqInicial = requestsFor("/api/operacional").at(-1) || null;
 const operState = {
   countOperacional: countPath("/api/operacional"),
+  dataInicioInput: elements["filtro-op-inicio"].value,
+  dataFimInput: elements["filtro-op-fim"].value,
   bairroSelect: elements["filtro-op-bairro"].value,
   servicoSelect: elements["filtro-op-servico"].value,
   conteudoHidden: elements["operacional-conteudo"].hidden,
@@ -587,7 +605,7 @@ const phase2 = {
   consoleErrors,
   httpErrors,
   aposRefreshInicial,
-  filtrosUsados: { bairroA, bairroB, servicoA },
+  filtrosUsados: { bairroA, bairroB, servicoA, dataInicio, dataFim },
   urlAposGerencial,
   opReqInicial,
   operState,
@@ -700,32 +718,55 @@ def test_frontend_integrated_flow_across_all_tabs_empty_to_populated(
     bairro_a = filtros["bairroA"]
     bairro_b = filtros["bairroB"]
     servico_a = filtros["servicoA"]
+    data_inicio = filtros["dataInicio"]
+    data_fim = filtros["dataFim"]
     assert bairro_a and bairro_b and bairro_a != bairro_b
     assert servico_a
+    assert data_inicio and data_fim
 
     # Gerencial -> Operacional via URL (categoria exclusiva da Gerencial)
-    url_ger = phase2["urlAposGerencial"]
-    assert f"bairro={bairro_a}" in url_ger or "bairro=" in url_ger
-    assert f"servico_id={servico_a}" in url_ger
-    assert "categoria=" not in url_ger
+    qs_ger = parse_qs(phase2["urlAposGerencial"].lstrip("?"))
+    assert qs_ger["bairro"] == [bairro_a]
+    assert qs_ger["servico_id"] == [servico_a]
+    assert qs_ger["data_inicio"] == [data_inicio]
+    assert qs_ger["data_fim"] == [data_fim]
+    assert "categoria" not in qs_ger
+
     assert phase2["operState"]["countOperacional"] == 1
+    assert phase2["operState"]["dataInicioInput"] == data_inicio
+    assert phase2["operState"]["dataFimInput"] == data_fim
     assert phase2["operState"]["bairroSelect"] == bairro_a
     assert phase2["operState"]["servicoSelect"] == servico_a
     assert phase2["operState"]["conteudoHidden"] is False
-    assert f"servico_id={servico_a}" in phase2["opReqInicial"]["search"]
+    qs_op_req = parse_qs(phase2["opReqInicial"]["search"].lstrip("?"))
+    assert qs_op_req["bairro"] == [bairro_a]
+    assert qs_op_req["servico_id"] == [servico_a]
+    assert qs_op_req["data_inicio"] == [data_inicio]
+    assert qs_op_req["data_fim"] == [data_fim]
 
     # Operacional -> Gerencial (tipo_chamado fora da URL, categoria preservada)
-    assert "tipo_chamado=" not in phase2["urlAposOperacional"]
+    qs_op_url = parse_qs(phase2["urlAposOperacional"].lstrip("?"))
+    assert qs_op_url["bairro"] == [bairro_b]
+    assert qs_op_url["servico_id"] == [servico_a]
+    assert qs_op_url["data_inicio"] == [data_inicio]
+    assert qs_op_url["data_fim"] == [data_fim]
+    assert "tipo_chamado" not in qs_op_url
+
     assert phase2["gerRetornoState"]["recarregouGerencial"] is True
     assert phase2["gerRetornoState"]["bairroSelect"] == bairro_b
     assert phase2["gerRetornoState"]["categoriaSelect"] == "residencial"
-    assert "categoria=residencial" in phase2["gerReqRetorno"]["search"]
+    qs_ger_ret = parse_qs(phase2["gerReqRetorno"]["search"].lstrip("?"))
+    assert qs_ger_ret["bairro"] == [bairro_b]
+    assert qs_ger_ret["categoria"] == ["residencial"]
+    assert qs_ger_ret["data_inicio"] == [data_inicio]
+    assert qs_ger_ret["data_fim"] == [data_fim]
 
     # Qualidade isolada dos filtros do dw
-    qual_search = phase2["qualReqInicial"]["search"]
-    for param_dw in ("bairro=", "servico_id=", "data_inicio=", "data_fim="):
-        assert param_dw not in qual_search
-    assert "motivo=duplicado" in phase2["qualReqMotivo"]["search"]
+    qs_qual_init = parse_qs(phase2["qualReqInicial"]["search"].lstrip("?"))
+    for param_dw in ("bairro", "servico_id", "data_inicio", "data_fim"):
+        assert param_dw not in qs_qual_init
+    qs_qual_motivo = parse_qs(phase2["qualReqMotivo"]["search"].lstrip("?"))
+    assert qs_qual_motivo["motivo"] == ["duplicado"]
     assert phase2["urlAposQualidade"] == phase2["urlAposOperacional"]
     assert phase2["qualState"]["conteudoHidden"] is False
     assert phase2["qualState"]["qtdMatriz"] > 0
