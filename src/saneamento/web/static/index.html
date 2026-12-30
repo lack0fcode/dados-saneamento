@@ -604,21 +604,224 @@
           aria-labelledby="tab-qualidade"
           hidden="until-found"
         >
-          <div class="panel-body">
-            <div class="panel-card">
-              <h2>Qualidade</h2>
-              <p class="panel-lead">
-                Auditoria da taxa de rejeição, detalhamento de Registros Rejeitados da última Carga
-                com sucesso e histórico completo de Cargas (incluindo falhas, conforme ADR 0002).
-              </p>
-              <ul class="scope-list">
-                <li>Matriz consolidada e por Fonte validando <code>recebidos = aceitos + rejeitados</code></li>
-                <li>Distribuição de Registros Rejeitados por motivo canônico</li>
-                <li>Histórico completo de execuções em <code>quality.log_cargas</code></li>
-              </ul>
-              <p class="panel-footnote">
-                Visão isolada dos filtros de período do <code>dw</code> para nunca ocultar Cargas ou rejeições.
-              </p>
+          <div class="panel-body view-panel">
+            <p class="isolation-note">
+              Visão isolada dos filtros do <code>dw</code> (Período, Bairro, Categoria e Serviço):
+              nenhum recorte analítico oculta Cargas ou zera Registros Rejeitados.
+            </p>
+
+            <search aria-label="Filtros da visão Qualidade">
+              <form
+                id="form-filtros-qualidade"
+                class="filter-bar"
+                action="/api/qualidade"
+                method="GET"
+                novalidate
+              >
+                <div class="filter-group">
+                  <label for="filtro-qual-fonte">Fonte</label>
+                  <select id="filtro-qual-fonte" name="fonte">
+                    <option value="">Todas as fontes</option>
+                  </select>
+                </div>
+
+                <div class="filter-group">
+                  <label for="filtro-qual-motivo">Motivo de rejeição</label>
+                  <select id="filtro-qual-motivo" name="motivo">
+                    <option value="">Todos os motivos</option>
+                  </select>
+                </div>
+
+                <div class="filter-actions">
+                  <button type="submit" id="btn-aplicar-filtros-qualidade" class="btn-primary">
+                    Aplicar
+                  </button>
+                  <button type="button" id="btn-limpar-filtros-qualidade" class="btn-secondary">
+                    Limpar filtros
+                  </button>
+                </div>
+              </form>
+            </search>
+
+            <p id="nota-qual-motivo-escopo" class="scope-note" data-aviso-ativo="false">
+              O filtro de Motivo atua apenas sobre quality.rejeitados (gráfico por motivo e tabela detalhada).
+            </p>
+
+            <p id="qualidade-status-carregamento" class="view-status" role="status" aria-live="polite" hidden></p>
+            <p id="qualidade-erro-api" class="banner banner-warning" role="alert" hidden></p>
+
+            <div id="qualidade-conteudo" class="view-content" hidden>
+              <section id="qualidade-alerta-falha" class="banner banner-warning" role="alert" hidden>
+                <div class="banner-content">
+                  <h2 class="banner-title">Última Carga executada falhou (ADR 0002)</h2>
+                  <p id="qualidade-alerta-falha-mensagem" class="banner-text"></p>
+                </div>
+              </section>
+
+              <section aria-labelledby="titulo-kpis-qualidade">
+                <h2 id="titulo-kpis-qualidade" class="visually-hidden">Indicadores da última Carga com sucesso</h2>
+                <div class="kpi-grid">
+                  <article class="kpi-card">
+                    <h3 class="kpi-label">Taxa de rejeição (%)</h3>
+                    <p id="kpi-qual-taxa-valor" class="kpi-value">—</p>
+                    <p id="kpi-qual-taxa-detalhe" class="kpi-detail">—</p>
+                  </article>
+                  <article class="kpi-card">
+                    <h3 class="kpi-label">Recebidos</h3>
+                    <p id="kpi-qual-recebidos-valor" class="kpi-value">—</p>
+                    <p class="kpi-anchor">Última Carga com <code>status = sucesso</code></p>
+                  </article>
+                  <article class="kpi-card">
+                    <h3 class="kpi-label">Aceitos</h3>
+                    <p id="kpi-qual-aceitos-valor" class="kpi-value">—</p>
+                    <p class="kpi-anchor">Persistidos em <code>dw</code></p>
+                  </article>
+                  <article class="kpi-card">
+                    <h3 class="kpi-label">Registros Rejeitados</h3>
+                    <p id="kpi-qual-rejeitados-valor" class="kpi-value">—</p>
+                    <p class="kpi-anchor">Registrados em <code>quality.rejeitados</code></p>
+                  </article>
+                </div>
+              </section>
+
+              <div class="charts-grid">
+                <section class="panel-card" aria-labelledby="titulo-qual-matriz">
+                  <div>
+                    <h2 id="titulo-qual-matriz">Taxa de rejeição por Fonte</h2>
+                    <p class="chart-subtitle">Conferência da invariante <code>recebidos = aceitos + rejeitados</code></p>
+                  </div>
+                  <div
+                    tabindex="0"
+                    role="region"
+                    aria-labelledby="titulo-qual-matriz"
+                    class="table-wrapper"
+                  >
+                    <table class="data-table table-matriz">
+                      <thead>
+                        <tr>
+                          <th scope="col">Fonte</th>
+                          <th scope="col" class="num-col">Recebidos</th>
+                          <th scope="col" class="num-col">Aceitos</th>
+                          <th scope="col" class="num-col">Rejeitados</th>
+                          <th scope="col" class="num-col">Taxa (%)</th>
+                          <th scope="col">Invariante</th>
+                        </tr>
+                      </thead>
+                      <tbody id="tbody-qual-matriz"></tbody>
+                    </table>
+                  </div>
+                  <p class="panel-footnote">Fonte: <code>sql/kpis/07_taxa_rejeicao.sql</code>.</p>
+                </section>
+
+                <article class="chart-card">
+                  <figure class="chart-figure">
+                    <div class="chart-header">
+                      <h3>Registros Rejeitados por motivo</h3>
+                      <p class="chart-subtitle">Clique em uma barra para filtrar ou limpar o Motivo</p>
+                    </div>
+                    <div class="chart-stage">
+                      <canvas
+                        id="chart-qualidade-motivos"
+                        role="img"
+                        aria-label="Gráfico de barras horizontais de Registros Rejeitados por motivo"
+                      ></canvas>
+                      <p id="vazio-qualidade-motivos" class="chart-empty" hidden></p>
+                    </div>
+                    <figcaption class="chart-caption">
+                      Fonte: <code>sql/kpis/10_rejeitados_ultima_carga_sucesso.sql</code>.
+                    </figcaption>
+                  </figure>
+                </article>
+              </div>
+
+              <section class="panel-card" aria-labelledby="titulo-qual-rejeitados">
+                <div class="section-header">
+                  <div>
+                    <h2 id="titulo-qual-rejeitados">Registros Rejeitados (última Carga com sucesso)</h2>
+                    <p class="chart-subtitle">Sem dados pessoais — apenas identificador técnico, motivo e detalhe.</p>
+                  </div>
+                  <search aria-label="Buscar na tabela de Registros Rejeitados">
+                    <form id="form-busca-qual-rejeitados" class="table-search-form" novalidate>
+                      <label for="filtro-qual-busca" class="visually-hidden">Buscar identificador, Fonte ou detalhe</label>
+                      <input
+                        type="search"
+                        id="filtro-qual-busca"
+                        name="busca"
+                        placeholder="Buscar identificador, fonte ou detalhe…"
+                      >
+                      <button type="submit" class="btn-primary">Buscar</button>
+                      <button type="button" id="btn-limpar-qual-busca" class="btn-secondary">Limpar</button>
+                    </form>
+                  </search>
+                </div>
+
+                <div
+                  tabindex="0"
+                  role="region"
+                  aria-labelledby="titulo-qual-rejeitados"
+                  class="table-wrapper"
+                >
+                  <table class="data-table table-rejeitados">
+                    <thead>
+                      <tr>
+                        <th scope="col">Identificador</th>
+                        <th scope="col">Fonte</th>
+                        <th scope="col">Motivo</th>
+                        <th scope="col">Detalhe</th>
+                        <th scope="col">Registrado em</th>
+                      </tr>
+                    </thead>
+                    <tbody id="tbody-qual-rejeitados"></tbody>
+                  </table>
+                </div>
+                <p id="vazio-qual-rejeitados" class="table-empty" hidden>
+                  Nenhum Registro Rejeitado encontrado para os filtros aplicados.
+                </p>
+
+                <div class="pagination-bar">
+                  <p id="info-qual-paginacao" class="pagination-info" role="status" aria-live="polite">—</p>
+                  <div class="pagination-actions">
+                    <button type="button" id="btn-qual-pag-anterior" class="btn-secondary" disabled>
+                      Anterior
+                    </button>
+                    <button type="button" id="btn-qual-pag-proxima" class="btn-secondary" disabled>
+                      Próxima
+                    </button>
+                  </div>
+                </div>
+                <p class="panel-footnote">Fonte: <code>sql/kpis/10_rejeitados_ultima_carga_sucesso.sql</code>.</p>
+              </section>
+
+              <section class="panel-card" aria-labelledby="titulo-qual-historico">
+                <div>
+                  <h2 id="titulo-qual-historico">Histórico de Cargas</h2>
+                  <p class="chart-subtitle">Todas as execuções registradas em <code>quality.log_cargas</code> (sucessos e falhas).</p>
+                </div>
+                <div
+                  tabindex="0"
+                  role="region"
+                  aria-labelledby="titulo-qual-historico"
+                  class="table-wrapper"
+                >
+                  <table class="data-table table-historico">
+                    <thead>
+                      <tr>
+                        <th scope="col">Carga</th>
+                        <th scope="col">Data</th>
+                        <th scope="col">Status</th>
+                        <th scope="col" class="num-col">Duração</th>
+                        <th scope="col" class="num-col">Recebidos</th>
+                        <th scope="col" class="num-col">Aceitos</th>
+                        <th scope="col" class="num-col">Rejeitados</th>
+                        <th scope="col" class="num-col">Taxa (%)</th>
+                        <th scope="col">Mensagem de erro</th>
+                      </tr>
+                    </thead>
+                    <tbody id="tbody-qual-historico"></tbody>
+                  </table>
+                </div>
+                <p class="panel-footnote">Fonte: <code>sql/kpis/11_historico_cargas.sql</code>.</p>
+              </section>
             </div>
           </div>
         </section>

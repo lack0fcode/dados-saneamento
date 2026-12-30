@@ -1,5 +1,9 @@
 -- História 7: Histórico e status das cargas (incluindo sucessos e falhas).
+-- Parâmetro opcional (ADR 0004): saneamento.fonte (mantém cargas com falha no histórico).
 
+WITH params AS (
+    SELECT NULLIF(current_setting('saneamento.fonte', true), '') AS fonte
+)
 SELECT
     c.carga_id,
     c.data_carga,
@@ -16,9 +20,11 @@ SELECT
         2
     ) AS taxa_rejeicao_pct,
     c.mensagem_erro
-FROM quality.log_cargas AS c
+FROM params AS p
+CROSS JOIN quality.log_cargas AS c
 LEFT JOIN quality.log_cargas_fontes AS f
     ON f.carga_id = c.carga_id
+   AND (p.fonte IS NULL OR f.fonte = p.fonte)
 GROUP BY
     c.carga_id,
     c.data_carga,

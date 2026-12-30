@@ -895,6 +895,26 @@
     .table-reincidencia td:nth-child(6)::before { content: "Reincidências: "; font-weight: 600; }
     .table-reincidencia td:nth-child(7)::before { content: "Primeira: "; font-weight: 600; }
     .table-reincidencia td:nth-child(8)::before { content: "Última: "; font-weight: 600; }
+
+    .table-matriz td:nth-child(2)::before { content: "Recebidos: "; font-weight: 600; }
+    .table-matriz td:nth-child(3)::before { content: "Aceitos: "; font-weight: 600; }
+    .table-matriz td:nth-child(4)::before { content: "Rejeitados: "; font-weight: 600; }
+    .table-matriz td:nth-child(5)::before { content: "Taxa (%): "; font-weight: 600; }
+    .table-matriz td:nth-child(6)::before { content: "Invariante: "; font-weight: 600; }
+
+    .table-rejeitados td:nth-child(2)::before { content: "Fonte: "; font-weight: 600; }
+    .table-rejeitados td:nth-child(3)::before { content: "Motivo: "; font-weight: 600; }
+    .table-rejeitados td:nth-child(4)::before { content: "Detalhe: "; font-weight: 600; }
+    .table-rejeitados td:nth-child(5)::before { content: "Registrado em: "; font-weight: 600; }
+
+    .table-historico td:nth-child(2)::before { content: "Data: "; font-weight: 600; }
+    .table-historico td:nth-child(3)::before { content: "Status: "; font-weight: 600; }
+    .table-historico td:nth-child(4)::before { content: "Duração: "; font-weight: 600; }
+    .table-historico td:nth-child(5)::before { content: "Recebidos: "; font-weight: 600; }
+    .table-historico td:nth-child(6)::before { content: "Aceitos: "; font-weight: 600; }
+    .table-historico td:nth-child(7)::before { content: "Rejeitados: "; font-weight: 600; }
+    .table-historico td:nth-child(8)::before { content: "Taxa (%): "; font-weight: 600; }
+    .table-historico td:nth-child(9)::before { content: "Erro: "; font-weight: 600; }
   }
 
   @media (pointer: coarse) {

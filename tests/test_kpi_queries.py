@@ -965,3 +965,65 @@ def test_kpi_queries_operacional_filters_and_business_rules(db_settings: Setting
             (date(2026, 1, 11), Decimal("0.00"), "informação", 0),
             (date(2026, 1, 12), Decimal("10.00"), "informação", 1),
         ]
+
+
+def test_kpi_queries_qualidade_filters_and_business_rules(db_settings: Settings) -> None:
+    _popular_cenario_controlado(db_settings)
+
+    with psycopg.connect(db_settings.pbi_reader_dsn) as conn:
+        # 07: fonte filtra matriz e consolidado; motivo não se aplica
+        _, r07_base = _executar_kpi_sql(conn, "07_taxa_rejeicao.sql")
+        _, r07_motivo = _executar_kpi_sql(
+            conn,
+            "07_taxa_rejeicao.sql",
+            {"saneamento.motivo": "duplicado"},
+        )
+        assert r07_motivo == r07_base
+
+        _, r07_imv = _executar_kpi_sql(
+            conn,
+            "07_taxa_rejeicao.sql",
+            {"saneamento.fonte": "imoveis"},
+        )
+        assert r07_imv == [
+            (2, "imoveis", 20, 18, 2, Decimal("10.00")),
+            (2, "consolidado", 20, 18, 2, Decimal("10.00")),
+        ]
+
+        # 10: fonte e motivo filtram quality.rejeitados da última carga sucesso (ignora carga 3)
+        _, r10_fonte = _executar_kpi_sql(
+            conn,
+            "10_rejeitados_ultima_carga_sucesso.sql",
+            {"saneamento.fonte": "imoveis"},
+        )
+        assert [(r[0], r[2], r[3], r[4]) for r in r10_fonte] == [
+            (2, "imoveis", "IMV-X", "campo_obrigatorio"),
+        ]
+
+        _, r10_motivo = _executar_kpi_sql(
+            conn,
+            "10_rejeitados_ultima_carga_sucesso.sql",
+            {"saneamento.motivo": "chave_inexistente"},
+        )
+        assert [(r[0], r[2], r[3], r[4]) for r in r10_motivo] == [
+            (2, "ordens_servico", "OS-X", "chave_inexistente"),
+        ]
+
+        _, r10_comb = _executar_kpi_sql(
+            conn,
+            "10_rejeitados_ultima_carga_sucesso.sql",
+            {"saneamento.fonte": "imoveis", "saneamento.motivo": "duplicado"},
+        )
+        assert r10_comb == []
+
+        # 11: fonte mantém carga com falha no histórico e filtra totais das cargas com sucesso
+        _, r11_imv = _executar_kpi_sql(
+            conn,
+            "11_historico_cargas.sql",
+            {"saneamento.fonte": "imoveis"},
+        )
+        assert [(r[0], r[2], r[6], r[7], r[8], r[9], r[10], r[11]) for r in r11_imv] == [
+            (3, "falha", 0, 0, 0, 0, None, "erro simulado"),
+            (2, "sucesso", 1, 20, 18, 2, Decimal("10.00"), None),
+            (1, "sucesso", 1, 10, 10, 0, Decimal("0.00"), None),
+        ]

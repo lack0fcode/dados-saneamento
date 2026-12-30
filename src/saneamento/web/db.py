@@ -126,19 +126,19 @@ def as_date(valor: object, campo: str) -> date:
     raise TypeError(f"Esperada data em {campo}, recebido {type(valor).__name__}")
 
 
-def _as_datetime(valor: object, campo: str) -> datetime:
+def as_datetime(valor: object, campo: str) -> datetime:
     if isinstance(valor, datetime):
         return valor
     raise TypeError(f"Esperado timestamp em {campo}, recebido {type(valor).__name__}")
 
 
-def _as_optional_datetime(valor: object, campo: str) -> datetime | None:
+def as_optional_datetime(valor: object, campo: str) -> datetime | None:
     if valor is None:
         return None
-    return _as_datetime(valor, campo)
+    return as_datetime(valor, campo)
 
 
-def _as_status_carga(valor: object) -> StatusCarga:
+def as_status_carga(valor: object) -> StatusCarga:
     texto = str(valor)
     if texto == "em_andamento":
         return "em_andamento"
@@ -203,8 +203,8 @@ def buscar_ultima_carga_sucesso(
     return ResumoCargaSucesso(
         carga_id=as_int(carga_id),
         data_carga=as_date(data_carga, "data_carga"),
-        iniciada_em=_as_datetime(iniciada_em, "iniciada_em"),
-        finalizada_em=_as_optional_datetime(finalizada_em, "finalizada_em"),
+        iniciada_em=as_datetime(iniciada_em, "iniciada_em"),
+        finalizada_em=as_optional_datetime(finalizada_em, "finalizada_em"),
         status="sucesso",
         total_recebidos=as_int(total_recebidos),
         total_aceitos=as_int(total_aceitos),
@@ -213,7 +213,7 @@ def buscar_ultima_carga_sucesso(
     )
 
 
-def _buscar_ultima_carga_geral(
+def buscar_ultima_carga_geral(
     conn: psycopg.Connection[tuple[object, ...]],
 ) -> ResumoCargaGeral | None:
     row = conn.execute(
@@ -236,9 +236,9 @@ def _buscar_ultima_carga_geral(
     return ResumoCargaGeral(
         carga_id=as_int(carga_id),
         data_carga=as_date(data_carga, "data_carga"),
-        iniciada_em=_as_datetime(iniciada_em, "iniciada_em"),
-        finalizada_em=_as_optional_datetime(finalizada_em, "finalizada_em"),
-        status=_as_status_carga(status),
+        iniciada_em=as_datetime(iniciada_em, "iniciada_em"),
+        finalizada_em=as_optional_datetime(finalizada_em, "finalizada_em"),
+        status=as_status_carga(status),
         mensagem_erro=None if mensagem_erro is None else str(mensagem_erro),
     )
 
@@ -248,7 +248,7 @@ def obter_status_cargas(settings: WebSettings) -> StatusResponse:
     try:
         with open_reader_connection(settings) as conn:
             ultima_sucesso = buscar_ultima_carga_sucesso(conn)
-            ultima_geral = _buscar_ultima_carga_geral(conn)
+            ultima_geral = buscar_ultima_carga_geral(conn)
     except psycopg.Error as exc:
         estado, mensagem = classificar_erro_banco(exc)
         return _status_erro(estado, mensagem)

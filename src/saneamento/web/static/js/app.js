@@ -237,6 +237,15 @@ const factoriesLazy = {
       },
     });
   },
+  qualidade: async () => {
+    const mod = await import("./views/qualidade.js");
+    return mod.criarControladorQualidade({
+      obterEstadoPronto: () => dadosProntos,
+      aoCarregarComSucesso: () => {
+        abasCarregadas.add("qualidade");
+      },
+    });
+  },
 };
 
 async function obterControladorLazy(abaId) {

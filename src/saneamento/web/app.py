@@ -10,12 +10,15 @@ from saneamento.config import WebSettings, load_web_settings
 from saneamento.web.db import obter_metadados_filtros, obter_status_cargas
 from saneamento.web.gerencial import obter_dados_gerencial
 from saneamento.web.operacional import obter_dados_operacional
+from saneamento.web.qualidade import obter_dados_qualidade
 from saneamento.web.schemas import (
     FiltrosGerencialAplicados,
     FiltrosOperacionalAplicados,
+    FiltrosQualidadeAplicados,
     FiltrosResponse,
     GerencialResponse,
     OperacionalResponse,
+    QualidadeResponse,
     StatusResponse,
     TipoChamadoFiltro,
 )
@@ -123,5 +126,22 @@ def create_app(settings: WebSettings | None = None) -> FastAPI:
             tamanho_pagina=tamanho_pagina,
         )
         return obter_dados_operacional(web_settings, filtros_aplicados)
+
+    @app.get("/api/qualidade", response_model=QualidadeResponse)
+    def qualidade(
+        fonte: Annotated[str | None, Query()] = None,
+        motivo: Annotated[str | None, Query()] = None,
+        busca: Annotated[str | None, Query()] = None,
+        pagina: Annotated[int, Query(ge=1)] = 1,
+        tamanho_pagina: Annotated[int, Query(ge=1, le=100)] = 20,
+    ) -> QualidadeResponse:
+        filtros_aplicados = FiltrosQualidadeAplicados(
+            fonte=_normalizar_filtro(fonte),
+            motivo=_normalizar_filtro(motivo),
+            busca=_normalizar_filtro(busca),
+            pagina=pagina,
+            tamanho_pagina=tamanho_pagina,
+        )
+        return obter_dados_qualidade(web_settings, filtros_aplicados)
 
     return app

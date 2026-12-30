@@ -241,3 +241,79 @@ class OperacionalResponse(RespostaBase):
     filtros_aplicados: FiltrosOperacionalAplicados
     kpis: OperacionalKpis | None
     series: OperacionalSeries
+
+
+class FiltrosQualidadeAplicados(BaseModel):
+    fonte: str | None = None
+    motivo: str | None = None
+    busca: str | None = None
+    pagina: int = 1
+    tamanho_pagina: int = 20
+
+
+class QualidadeKpis(BaseModel):
+    carga_id: int
+    recebidos: int
+    aceitos: int
+    rejeitados: int
+    taxa_rejeicao_pct: float | None
+
+
+class TaxaRejeicaoFonteItem(BaseModel):
+    carga_id: int
+    fonte: str
+    recebidos: int
+    aceitos: int
+    rejeitados: int
+    taxa_rejeicao_pct: float | None
+
+
+class RejeitadosPorMotivoItem(BaseModel):
+    motivo: str
+    quantidade: int
+
+
+class RegistroRejeitadoItem(BaseModel):
+    carga_id: int
+    data_carga: date
+    fonte: str
+    registro_identificador: str
+    motivo: str
+    detalhe: str
+    registrado_em: datetime
+
+
+class RegistrosRejeitadosPaginado(BaseModel):
+    itens: list[RegistroRejeitadoItem]
+    total_itens: int
+    total_sem_busca: int
+    pagina: int
+    tamanho_pagina: int
+    total_paginas: int
+
+
+class HistoricoCargaItem(BaseModel):
+    carga_id: int
+    data_carga: date
+    status: StatusCarga
+    iniciada_em: datetime
+    finalizada_em: datetime | None
+    duracao_segundos: float | None
+    qtd_fontes: int
+    total_recebidos: int
+    total_aceitos: int
+    total_rejeitados: int
+    taxa_rejeicao_pct: float | None
+    mensagem_erro: str | None
+
+
+class QualidadeResponse(RespostaBase):
+    ultima_carga_sucesso: ResumoCargaSucesso | None
+    ultima_carga_geral: ResumoCargaGeral | None
+    alerta_ultima_carga_falhou: bool
+    filtros_aplicados: FiltrosQualidadeAplicados
+    kpis: QualidadeKpis | None
+    taxa_rejeicao_por_fonte: list[TaxaRejeicaoFonteItem]
+    rejeitados_por_motivo: list[RejeitadosPorMotivoItem]
+    rejeitados: RegistrosRejeitadosPaginado
+    historico_cargas: list[HistoricoCargaItem]
