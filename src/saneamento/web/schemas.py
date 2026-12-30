@@ -4,6 +4,15 @@ from typing import Literal
 from pydantic import BaseModel
 
 EstadoBanco = Literal["pronto", "sem_carga", "nao_inicializado", "banco_indisponivel"]
+StatusCarga = Literal["em_andamento", "sucesso", "falha"]
+
+
+class RespostaBase(BaseModel):
+    pronto: bool
+    estado: EstadoBanco
+    data_referencia_padrao: date | None
+    mensagem: str | None
+    comando_sugerido: str | None
 
 
 class ResumoCargaSucesso(BaseModel):
@@ -11,7 +20,7 @@ class ResumoCargaSucesso(BaseModel):
     data_carga: date
     iniciada_em: datetime
     finalizada_em: datetime | None
-    status: str
+    status: Literal["sucesso"]
     total_recebidos: int
     total_aceitos: int
     total_rejeitados: int
@@ -23,19 +32,14 @@ class ResumoCargaGeral(BaseModel):
     data_carga: date
     iniciada_em: datetime
     finalizada_em: datetime | None
-    status: str
+    status: StatusCarga
     mensagem_erro: str | None
 
 
-class StatusResponse(BaseModel):
-    pronto: bool
-    estado: EstadoBanco
+class StatusResponse(RespostaBase):
     ultima_carga_sucesso: ResumoCargaSucesso | None
     ultima_carga_geral: ResumoCargaGeral | None
     alerta_ultima_carga_falhou: bool
-    data_referencia_padrao: date | None
-    mensagem: str | None
-    comando_sugerido: str | None
 
 
 class ServicoFiltro(BaseModel):
@@ -50,10 +54,7 @@ class PeriodoFiltro(BaseModel):
     meses: list[str]
 
 
-class FiltrosResponse(BaseModel):
-    pronto: bool
-    estado: EstadoBanco
-    data_referencia_padrao: date | None
+class FiltrosResponse(RespostaBase):
     periodo: PeriodoFiltro
     bairros: list[str]
     categorias: list[str]
@@ -61,5 +62,3 @@ class FiltrosResponse(BaseModel):
     tipos_chamado: list[str]
     fontes: list[str]
     motivos_rejeicao: list[str]
-    mensagem: str | None
-    comando_sugerido: str | None

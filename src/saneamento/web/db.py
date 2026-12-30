@@ -14,6 +14,7 @@ from saneamento.web.schemas import (
     ResumoCargaGeral,
     ResumoCargaSucesso,
     ServicoFiltro,
+    StatusCarga,
     StatusResponse,
 )
 
@@ -114,11 +115,38 @@ def _filtros_vazios(estado: EstadoBanco, mensagem: str) -> FiltrosResponse:
 
 
 def _as_int(valor: object) -> int:
-    if isinstance(valor, bool):
-        return int(valor)
     if isinstance(valor, (int, Decimal)):
         return int(valor)
     return 0
+
+
+def _as_date(valor: object, campo: str) -> date:
+    if isinstance(valor, date) and not isinstance(valor, datetime):
+        return valor
+    raise TypeError(f"Esperada data em {campo}, recebido {type(valor).__name__}")
+
+
+def _as_datetime(valor: object, campo: str) -> datetime:
+    if isinstance(valor, datetime):
+        return valor
+    raise TypeError(f"Esperado timestamp em {campo}, recebido {type(valor).__name__}")
+
+
+def _as_optional_datetime(valor: object, campo: str) -> datetime | None:
+    if valor is None:
+        return None
+    return _as_datetime(valor, campo)
+
+
+def _as_status_carga(valor: object) -> StatusCarga:
+    texto = str(valor)
+    if texto == "em_andamento":
+        return "em_andamento"
+    if texto == "sucesso":
+        return "sucesso"
+    if texto == "falha":
+        return "falha"
+    raise ValueError(f"Status de carga inesperado: {texto}")
 
 
 def _as_optional_float(valor: object) -> float | None:
@@ -166,21 +194,18 @@ def _buscar_ultima_carga_sucesso(
         data_carga,
         iniciada_em,
         finalizada_em,
-        status,
+        _status,
         total_recebidos,
         total_aceitos,
         total_rejeitados,
         taxa_rejeicao_pct,
     ) = row
-    assert isinstance(data_carga, date)
-    assert isinstance(iniciada_em, datetime)
-    assert finalizada_em is None or isinstance(finalizada_em, datetime)
     return ResumoCargaSucesso(
         carga_id=_as_int(carga_id),
-        data_carga=data_carga,
-        iniciada_em=iniciada_em,
-        finalizada_em=finalizada_em,
-        status=str(status),
+        data_carga=_as_date(data_carga, "data_carga"),
+        iniciada_em=_as_datetime(iniciada_em, "iniciada_em"),
+        finalizada_em=_as_optional_datetime(finalizada_em, "finalizada_em"),
+        status="sucesso",
         total_recebidos=_as_int(total_recebidos),
         total_aceitos=_as_int(total_aceitos),
         total_rejeitados=_as_int(total_rejeitados),
@@ -208,15 +233,12 @@ def _buscar_ultima_carga_geral(
     if row is None:
         return None
     carga_id, data_carga, iniciada_em, finalizada_em, status, mensagem_erro = row
-    assert isinstance(data_carga, date)
-    assert isinstance(iniciada_em, datetime)
-    assert finalizada_em is None or isinstance(finalizada_em, datetime)
     return ResumoCargaGeral(
         carga_id=_as_int(carga_id),
-        data_carga=data_carga,
-        iniciada_em=iniciada_em,
-        finalizada_em=finalizada_em,
-        status=str(status),
+        data_carga=_as_date(data_carga, "data_carga"),
+        iniciada_em=_as_datetime(iniciada_em, "iniciada_em"),
+        finalizada_em=_as_optional_datetime(finalizada_em, "finalizada_em"),
+        status=_as_status_carga(status),
         mensagem_erro=None if mensagem_erro is None else str(mensagem_erro),
     )
 
@@ -266,9 +288,8 @@ def obter_metadados_filtros(settings: WebSettings) -> FiltrosResponse:
 
             periodo_row = conn.execute(
                 """
-                SELECT MIN(data_abertura), MAX(data_abertura)
-                FROM (
-                    SELECT data_abertura::date AS data_abertura
+                WITH datas AS (
+                    SELECT data_abertura::date AS data_evento
                     FROM dw.fato_ordem_servico
                     UNION ALL
                     SELECT data_abertura
@@ -276,35 +297,28 @@ def obter_metadados_filtros(settings: WebSettings) -> FiltrosResponse:
                     UNION ALL
                     SELECT data
                     FROM dw.fato_chuva
-                ) AS datas
+                )
+                SELECT
+                    MIN(data_evento) AS data_min,
+                    MAX(data_evento) AS data_max,
+                    ARRAY_AGG(
+                        DISTINCT TO_CHAR(data_evento, 'YYYY-MM')
+                        ORDER BY TO_CHAR(data_evento, 'YYYY-MM')
+                    ) AS meses
+                FROM datas
                 """
             ).fetchone()
             data_min: date | None = None
             data_max: date | None = None
+            meses: list[str] = []
             if periodo_row is not None:
-                raw_min, raw_max = periodo_row
+                raw_min, raw_max, raw_meses = periodo_row
                 if isinstance(raw_min, date):
                     data_min = raw_min
                 if isinstance(raw_max, date):
                     data_max = raw_max
-
-            meses_rows = conn.execute(
-                """
-                SELECT DISTINCT TO_CHAR(data_abertura, 'YYYY-MM') AS ano_mes
-                FROM (
-                    SELECT data_abertura::date AS data_abertura
-                    FROM dw.fato_ordem_servico
-                    UNION ALL
-                    SELECT data_abertura
-                    FROM dw.fato_chamado
-                    UNION ALL
-                    SELECT data
-                    FROM dw.fato_chuva
-                ) AS datas
-                ORDER BY ano_mes
-                """
-            ).fetchall()
-            meses = [str(row[0]) for row in meses_rows if row[0] is not None]
+                if isinstance(raw_meses, list):
+                    meses = [str(item) for item in raw_meses if item is not None]
 
             bairros = [
                 str(row[0])

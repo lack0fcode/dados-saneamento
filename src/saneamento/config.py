@@ -6,6 +6,23 @@ from dotenv import load_dotenv
 from psycopg.conninfo import make_conninfo
 
 
+def _montar_pbi_reader_dsn(
+    *,
+    postgres_host: str,
+    postgres_port: int,
+    postgres_db: str,
+    pbi_reader_user: str,
+    pbi_reader_password: str,
+) -> str:
+    return make_conninfo(
+        host=postgres_host,
+        port=postgres_port,
+        dbname=postgres_db,
+        user=pbi_reader_user,
+        password=pbi_reader_password,
+    )
+
+
 @dataclass(frozen=True)
 class WebSettings:
     postgres_host: str
@@ -18,12 +35,12 @@ class WebSettings:
 
     @property
     def pbi_reader_dsn(self) -> str:
-        return make_conninfo(
-            host=self.postgres_host,
-            port=self.postgres_port,
-            dbname=self.postgres_db,
-            user=self.pbi_reader_user,
-            password=self.pbi_reader_password,
+        return _montar_pbi_reader_dsn(
+            postgres_host=self.postgres_host,
+            postgres_port=self.postgres_port,
+            postgres_db=self.postgres_db,
+            pbi_reader_user=self.pbi_reader_user,
+            pbi_reader_password=self.pbi_reader_password,
         )
 
 
@@ -58,12 +75,12 @@ class Settings:
 
     @property
     def pbi_reader_dsn(self) -> str:
-        return make_conninfo(
-            host=self.postgres_host,
-            port=self.postgres_port,
-            dbname=self.postgres_db,
-            user=self.pbi_reader_user,
-            password=self.pbi_reader_password,
+        return _montar_pbi_reader_dsn(
+            postgres_host=self.postgres_host,
+            postgres_port=self.postgres_port,
+            postgres_db=self.postgres_db,
+            pbi_reader_user=self.pbi_reader_user,
+            pbi_reader_password=self.pbi_reader_password,
         )
 
     def to_web_settings(
@@ -126,18 +143,13 @@ def load_settings() -> Settings:
     if not hmac_secret_key:
         raise ValueError("Variável de ambiente HMAC_SECRET_KEY é obrigatória")
 
-    pbi_reader_user = os.getenv("PBI_READER_USER", "pbi_reader").strip()
-    if not pbi_reader_user:
-        raise ValueError("Variável de ambiente PBI_READER_USER não pode ser vazia")
-
-    pbi_reader_password = os.getenv("PBI_READER_PASSWORD", "pbi_reader_dev").strip()
-    if not pbi_reader_password:
-        raise ValueError("Variável de ambiente PBI_READER_PASSWORD não pode ser vazia")
+    pbi_reader_user = _ler_env_obrigatoria("PBI_READER_USER", "pbi_reader")
+    pbi_reader_password = _ler_env_obrigatoria("PBI_READER_PASSWORD", "pbi_reader_dev")
 
     return Settings(
-        postgres_host=os.getenv("POSTGRES_HOST", "localhost"),
-        postgres_port=int(os.getenv("POSTGRES_PORT", "5433")),
-        postgres_db=os.getenv("POSTGRES_DB", "saneamento"),
+        postgres_host=_ler_env_obrigatoria("POSTGRES_HOST", "localhost"),
+        postgres_port=_ler_porta("POSTGRES_PORT", "5433"),
+        postgres_db=_ler_env_obrigatoria("POSTGRES_DB", "saneamento"),
         postgres_user=os.getenv("POSTGRES_USER", "saneamento"),
         postgres_password=os.getenv("POSTGRES_PASSWORD", "saneamento_dev"),
         hmac_secret_key=hmac_secret_key,

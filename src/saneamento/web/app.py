@@ -22,7 +22,6 @@ def create_app(settings: WebSettings | None = None) -> FastAPI:
         ),
         version="0.1.0",
     )
-    app.state.web_settings = web_settings
 
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 

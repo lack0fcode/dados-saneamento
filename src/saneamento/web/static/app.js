@@ -131,11 +131,13 @@ function renderizarStatus(status) {
       sem_carga: "Nenhuma Carga com sucesso encontrada",
       nao_inicializado: "Banco de dados ainda não inicializado",
       banco_indisponivel: "PostgreSQL indisponível",
+      erro: "Não foi possível consultar o servidor local",
     };
     const rotulos = {
       sem_carga: "Sem Carga com sucesso",
       nao_inicializado: "Banco não inicializado",
       banco_indisponivel: "Banco indisponível",
+      erro: "Falha ao consultar API local",
     };
     pillTexto.textContent = rotulos[status.estado] || "Aguardando Carga";
     bannerTitulo.textContent = titulos[status.estado] || "Base indisponível";
@@ -177,6 +179,8 @@ function renderizarFiltros(filtros) {
   const categorias = document.getElementById("meta-categorias");
   const servicos = document.getElementById("meta-servicos");
   const fontes = document.getElementById("meta-fontes");
+  const tiposChamado = document.getElementById("meta-tipos-chamado");
+  const motivosRejeicao = document.getElementById("meta-motivos-rejeicao");
 
   if (dataRef) {
     dataRef.textContent = formatarDataBr(filtros.data_referencia_padrao);
@@ -200,14 +204,18 @@ function renderizarFiltros(filtros) {
   if (fontes) {
     fontes.textContent = `${formatarNumero.format(filtros.fontes.length)} integradas`;
   }
+  if (tiposChamado) {
+    tiposChamado.textContent = filtros.tipos_chamado.join(", ") || "—";
+  }
+  if (motivosRejeicao) {
+    motivosRejeicao.textContent = `${formatarNumero.format(filtros.motivos_rejeicao.length)} canônicos`;
+  }
 
   strip.hidden = false;
 }
 
 async function carregarDados() {
   const botao = document.getElementById("btn-atualizar");
-  const pill = document.getElementById("status-carga");
-  const pillTexto = document.getElementById("status-carga-texto");
 
   if (botao) {
     botao.disabled = true;
@@ -232,19 +240,17 @@ async function carregarDados() {
     renderizarStatus(statusData);
     renderizarFiltros(filtrosData);
   } catch (err) {
-    if (pill && pillTexto) {
-      pill.dataset.estado = "erro";
-      pillTexto.textContent = "Falha ao consultar API local";
-    }
-    const bannerEstado = document.getElementById("banner-estado");
-    const bannerTitulo = document.getElementById("banner-estado-titulo");
-    const bannerMensagem = document.getElementById("banner-estado-mensagem");
-    if (bannerEstado && bannerTitulo && bannerMensagem) {
-      bannerTitulo.textContent = "Não foi possível consultar o servidor local";
-      bannerMensagem.textContent =
-        "Verifique se o servidor `make web` está ativo e tente clicar em \"Atualizar dados\".";
-      bannerEstado.hidden = false;
-    }
+    renderizarStatus({
+      pronto: false,
+      estado: "erro",
+      alerta_ultima_carga_falhou: false,
+      ultima_carga_sucesso: null,
+      ultima_carga_geral: null,
+      mensagem:
+        'Verifique se o servidor `make web` está ativo e tente clicar em "Atualizar dados".',
+      comando_sugerido: "make web",
+    });
+    renderizarFiltros({ pronto: false });
     void err;
   } finally {
     if (botao) {
