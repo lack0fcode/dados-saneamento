@@ -97,6 +97,15 @@ export function criarControladorQualidade({ obterEstadoPronto, aoCarregarComSuce
     atualizarTexto("kpi-qual-recebidos-valor", formatarInteiro(kpis.recebidos));
     atualizarTexto("kpi-qual-aceitos-valor", formatarInteiro(kpis.aceitos));
     atualizarTexto("kpi-qual-rejeitados-valor", formatarInteiro(kpis.rejeitados));
+    const geral = dados.ultima_carga_geral;
+    atualizarTexto(
+      "kpi-qual-ultima-geral-valor",
+      geral ? formatarStatusCarga(geral.status) : "—",
+    );
+    atualizarTexto(
+      "kpi-qual-ultima-geral-detalhe",
+      geral ? `Carga #${geral.carga_id} · ${formatarDataBr(geral.data_carga)}` : "—",
+    );
   }
 
   function renderizarMatriz(linhasMatriz) {

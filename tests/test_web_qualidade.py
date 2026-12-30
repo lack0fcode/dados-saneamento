@@ -402,6 +402,8 @@ const inicial = {
   kpiRec: elements["kpi-qual-recebidos-valor"]?.textContent ?? "",
   kpiAce: elements["kpi-qual-aceitos-valor"]?.textContent ?? "",
   kpiRej: elements["kpi-qual-rejeitados-valor"]?.textContent ?? "",
+  kpiUltimaGeral: elements["kpi-qual-ultima-geral-valor"]?.textContent ?? "",
+  kpiUltimaGeralDetalhe: elements["kpi-qual-ultima-geral-detalhe"]?.textContent ?? "",
   qtdMatriz: elements["tbody-qual-matriz"]?.children?.length ?? 0,
   qtdRejeitados: elements["tbody-qual-rejeitados"]?.children?.length ?? 0,
   qtdHistorico: elements["tbody-qual-historico"]?.children?.length ?? 0,
@@ -479,6 +481,9 @@ def test_frontend_qualidade_module_renders_real_payloads_and_adr0002_alert(
     assert inicial["kpiRec"] == "100"
     assert inicial["kpiAce"] == "90"
     assert inicial["kpiRej"] == "10"
+    assert inicial["kpiUltimaGeral"] == "Falha"
+    assert "Carga #3" in str(inicial["kpiUltimaGeralDetalhe"])
+    assert "20/03/2026" in str(inicial["kpiUltimaGeralDetalhe"])
     assert inicial["qtdMatriz"] == 3
     assert inicial["qtdRejeitados"] == 2
     assert inicial["qtdHistorico"] == 3
