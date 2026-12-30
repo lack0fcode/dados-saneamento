@@ -113,8 +113,8 @@ function renderizarStatus(status) {
   if (status.pronto && status.ultima_carga_sucesso) {
     const u = status.ultima_carga_sucesso;
     const dataBr = formatarDataBr(u.data_carga);
-    const rej = formatarNumero.format(u.total_rejeitados);
-    const rec = formatarNumero.format(u.total_recebidos);
+    const rej = formatadorNumero.format(u.total_rejeitados);
+    const rec = formatadorNumero.format(u.total_recebidos);
     const taxa = u.taxa_rejeicao_pct === null ? "—" : `${formatadorDecimal.format(u.taxa_rejeicao_pct)}%`;
 
     if (status.alerta_ultima_carga_falhou && status.ultima_carga_geral) {
@@ -142,7 +142,7 @@ function renderizarStatus(status) {
     pillTexto.textContent = rotulos[status.estado] || "Aguardando Carga";
     bannerTitulo.textContent = titulos[status.estado] || "Base indisponível";
     bannerMensagem.textContent =
-      status.mensagem || "Execute `make run` para inicializar o banco e carregar os dados.";
+      status.mensagem || "Execute make run para inicializar o banco e carregar os dados.";
     bannerComando.textContent = status.comando_sugerido || "make run";
     bannerEstado.hidden = false;
   }
@@ -193,22 +193,22 @@ function renderizarFiltros(filtros) {
         : "—";
   }
   if (bairros) {
-    bairros.textContent = `${formatarNumero.format(filtros.bairros.length)} disponíveis`;
+    bairros.textContent = `${formatadorNumero.format(filtros.bairros.length)} disponíveis`;
   }
   if (categorias) {
     categorias.textContent = filtros.categorias.join(", ") || "—";
   }
   if (servicos) {
-    servicos.textContent = `${formatarNumero.format(filtros.servicos.length)} cadastrados`;
+    servicos.textContent = `${formatadorNumero.format(filtros.servicos.length)} cadastrados`;
   }
   if (fontes) {
-    fontes.textContent = `${formatarNumero.format(filtros.fontes.length)} integradas`;
+    fontes.textContent = `${formatadorNumero.format(filtros.fontes.length)} integradas`;
   }
   if (tiposChamado) {
     tiposChamado.textContent = filtros.tipos_chamado.join(", ") || "—";
   }
   if (motivosRejeicao) {
-    motivosRejeicao.textContent = `${formatarNumero.format(filtros.motivos_rejeicao.length)} canônicos`;
+    motivosRejeicao.textContent = `${formatadorNumero.format(filtros.motivos_rejeicao.length)} canônicos`;
   }
 
   strip.hidden = false;
@@ -222,36 +222,42 @@ async function carregarDados() {
     botao.setAttribute("aria-busy", "true");
   }
 
+  let statusData;
+  let filtrosData;
+
   try {
-    const [statusResp, filtrosResp] = await Promise.all([
-      fetch("/api/status", { cache: "no-store" }),
-      fetch("/api/filtros", { cache: "no-store" }),
-    ]);
+    try {
+      const [statusResp, filtrosResp] = await Promise.all([
+        fetch("/api/status", { cache: "no-store" }),
+        fetch("/api/filtros", { cache: "no-store" }),
+      ]);
 
-    if (!statusResp.ok || !filtrosResp.ok) {
-      throw new Error(`HTTP ${statusResp.status}/${filtrosResp.status}`);
+      if (!statusResp.ok || !filtrosResp.ok) {
+        throw new Error(`HTTP ${statusResp.status}/${filtrosResp.status}`);
+      }
+
+      [statusData, filtrosData] = await Promise.all([
+        statusResp.json(),
+        filtrosResp.json(),
+      ]);
+    } catch (err) {
+      console.error("Falha ao consultar API local:", err);
+      renderizarStatus({
+        pronto: false,
+        estado: "erro",
+        alerta_ultima_carga_falhou: false,
+        ultima_carga_sucesso: null,
+        ultima_carga_geral: null,
+        mensagem:
+          'Verifique se o servidor make web está ativo e tente clicar em "Atualizar dados".',
+        comando_sugerido: "make web",
+      });
+      renderizarFiltros({ pronto: false });
+      return;
     }
-
-    const [statusData, filtrosData] = await Promise.all([
-      statusResp.json(),
-      filtrosResp.json(),
-    ]);
 
     renderizarStatus(statusData);
     renderizarFiltros(filtrosData);
-  } catch (err) {
-    renderizarStatus({
-      pronto: false,
-      estado: "erro",
-      alerta_ultima_carga_falhou: false,
-      ultima_carga_sucesso: null,
-      ultima_carga_geral: null,
-      mensagem:
-        'Verifique se o servidor `make web` está ativo e tente clicar em "Atualizar dados".',
-      comando_sugerido: "make web",
-    });
-    renderizarFiltros({ pronto: false });
-    void err;
   } finally {
     if (botao) {
       botao.disabled = false;

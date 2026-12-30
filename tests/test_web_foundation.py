@@ -1,4 +1,7 @@
+import json
 import re
+import shutil
+import subprocess
 from datetime import date
 from pathlib import Path
 
@@ -403,3 +406,135 @@ def test_web_docs_and_config_contracts() -> None:
     assert "pbi_reader" in adr_0003
     assert "FastAPI" in adr_0003
     assert "Chart.js" in adr_0003
+
+
+def _executar_app_js_com_payloads(
+    status_payload: dict[str, object],
+    filtros_payload: dict[str, object],
+) -> dict[str, object]:
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node não instalado no ambiente")
+
+    html = (WEB_SRC_DIR / "static" / "index.html").read_text(encoding="utf-8")
+    js_path = WEB_SRC_DIR / "static" / "app.js"
+    ids = re.findall(r'\bid="([^"]+)"', html)
+
+    harness = """
+const fs = require("fs");
+const vm = require("vm");
+const [jsPath, idsJson, statusJson, filtrosJson] = process.argv.slice(1);
+const ids = JSON.parse(idsJson);
+const statusData = JSON.parse(statusJson);
+const filtrosData = JSON.parse(filtrosJson);
+const elements = {};
+for (const id of ids) {
+  elements[id] = {
+    id,
+    dataset: {},
+    textContent: "",
+    hidden: false,
+    disabled: false,
+    setAttribute() {},
+    removeAttribute() {},
+    addEventListener() {},
+    scrollIntoView() {},
+    focus() {},
+  };
+}
+let domReady = null;
+const consoleErrors = [];
+const sandbox = {
+  Intl,
+  Promise,
+  JSON,
+  Error,
+  Date,
+  Map,
+  Array,
+  String,
+  console: { error: (...args) => consoleErrors.push(args.map(String).join(" ")) },
+  window: { Chart: Object.assign(function() {}, { version: "4.4.7" }) },
+  document: {
+    title: "",
+    getElementById: (id) => elements[id] || null,
+    querySelectorAll: () => [],
+    addEventListener: (ev, fn) => { if (ev === "DOMContentLoaded") domReady = fn; },
+  },
+  fetch: async (url) => ({
+    ok: true,
+    status: 200,
+    json: async () => (url.includes("/api/status") ? statusData : filtrosData),
+  }),
+};
+vm.runInNewContext(fs.readFileSync(jsPath, "utf8"), sandbox, { filename: jsPath });
+Promise.resolve(domReady()).then(() => new Promise((r) => setTimeout(r, 20))).then(() => {
+  process.stdout.write(JSON.stringify({
+    consoleErrors,
+    estadoPill: elements["status-carga"].dataset.estado || null,
+    textoPill: elements["status-carga-texto"].textContent,
+    bannerHidden: elements["banner-estado"].hidden,
+    bannerTitulo: elements["banner-estado-titulo"].textContent,
+    bannerComando: elements["banner-estado-comando"].textContent,
+    stripHidden: elements["resumo-filtros"].hidden,
+    metaDataRef: elements["meta-data-referencia"].textContent,
+    metaBairros: elements["meta-bairros"].textContent,
+    metaServicos: elements["meta-servicos"].textContent,
+    metaFontes: elements["meta-fontes"].textContent,
+    metaTiposChamado: elements["meta-tipos-chamado"].textContent,
+    metaMotivosRejeicao: elements["meta-motivos-rejeicao"].textContent,
+  }));
+});
+"""
+    proc = subprocess.run(
+        [
+            node,
+            "-e",
+            harness,
+            str(js_path),
+            json.dumps(ids),
+            json.dumps(status_payload),
+            json.dumps(filtros_payload),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"node falhou: {proc.stderr}"
+    resultado: dict[str, object] = json.loads(proc.stdout)
+    return resultado
+
+
+def test_frontend_app_js_renders_populated_and_empty_states_without_errors(
+    db_settings: Settings,
+) -> None:
+    empty_client = TestClient(create_app(db_settings.to_web_settings()))
+    empty_state = _executar_app_js_com_payloads(
+        empty_client.get("/api/status").json(),
+        empty_client.get("/api/filtros").json(),
+    )
+    assert empty_state["consoleErrors"] == []
+    assert empty_state["estadoPill"] == "nao_inicializado"
+    assert empty_state["bannerHidden"] is False
+    assert empty_state["bannerComando"] == "make run"
+    assert empty_state["stripHidden"] is True
+
+    executar_carga(db_settings, data_carga=LOAD_DATE, seed=42)
+    pop_client = TestClient(create_app(db_settings.to_web_settings()))
+    pop_state = _executar_app_js_com_payloads(
+        pop_client.get("/api/status").json(),
+        pop_client.get("/api/filtros").json(),
+    )
+    assert pop_state["consoleErrors"] == []
+    assert pop_state["estadoPill"] == "pronto"
+    texto_pill = str(pop_state["textoPill"])
+    assert "Carga #" in texto_pill
+    assert "rejeitados" in texto_pill
+    assert pop_state["bannerHidden"] is True
+    assert pop_state["stripHidden"] is False
+    assert pop_state["metaDataRef"] == "29/12/2026"
+    assert "12" in str(pop_state["metaBairros"])
+    assert pop_state["metaServicos"]
+    assert "6" in str(pop_state["metaFontes"])
+    assert "reclamação" in str(pop_state["metaTiposChamado"])
+    assert "4" in str(pop_state["metaMotivosRejeicao"])

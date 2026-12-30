@@ -29,7 +29,7 @@ MOTIVOS_REJEICAO_CANONICOS: tuple[str, ...] = (
 
 MENSAGEM_SEM_CARGA = (
     "Nenhuma carga com status sucesso foi encontrada. "
-    "Execute `make run` para carregar os dados iniciais."
+    "Execute make run para carregar os dados iniciais."
 )
 
 
@@ -57,7 +57,7 @@ def _classificar_erro_banco(
         return (
             "nao_inicializado",
             "O banco de dados ainda não foi inicializado com os schemas analíticos. "
-            "Execute `make run` para criar as tabelas e carregar os dados.",
+            "Execute make run para criar as tabelas e carregar os dados.",
         )
 
     if isinstance(exc, psycopg.OperationalError):
@@ -69,18 +69,18 @@ def _classificar_erro_banco(
             return (
                 "nao_inicializado",
                 "O usuário somente leitura pbi_reader ou o banco ainda não foi inicializado. "
-                "Execute `make run` para preparar o ambiente e carregar os dados.",
+                "Execute make run para preparar o ambiente e carregar os dados.",
             )
         return (
             "banco_indisponivel",
             "Não foi possível conectar ao PostgreSQL. "
-            "Verifique se o banco está ativo e execute `make run`.",
+            "Verifique se o banco está ativo e execute make run.",
         )
 
     return (
         "banco_indisponivel",
         "Não foi possível consultar o PostgreSQL. "
-        "Verifique o ambiente e execute `make run`.",
+        "Verifique o ambiente e execute make run.",
     )
 
 
