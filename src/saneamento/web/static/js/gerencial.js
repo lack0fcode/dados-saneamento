@@ -8,72 +8,25 @@ import {
   formatarPercentual,
 } from "./formatters.js";
 import {
+  assinaturaFiltrosCompartilhados,
   lerFiltrosCompartilhadosUrl,
   montarQueryGerencial,
   sincronizarFiltrosCompartilhadosUrl,
 } from "./state.js";
+import {
+  CORES,
+  atualizarMensagemErro,
+  atualizarTexto,
+  definirOpcoesSelect,
+  destruirGrafico,
+  prepararCanvasGrafico,
+} from "./ui.js";
 
-const CORES = {
-  accent: "#0b6e75",
-  accentSoft: "rgba(11, 110, 117, 0.25)",
-  accentBar: "rgba(11, 110, 117, 0.85)",
-  slateBar: "rgba(70, 91, 107, 0.35)",
-  slateBorder: "#465b6b",
-  prazoLine: "#c47d0e",
-  prazoSoft: "rgba(196, 125, 14, 0.18)",
-  reclamacoesBar: "rgba(176, 58, 46, 0.82)",
-  backlogAberta: "#c47d0e",
-  backlogAndamento: "#0b6e75",
-  grid: "#e3eaef",
-};
-
-function definirOpcoesSelect(select, opcoes, valorAtual, rotuloPadrao) {
-  if (!select) {
-    return;
-  }
-  const primeiro = document.createElement("option");
-  primeiro.value = "";
-  primeiro.textContent = rotuloPadrao;
-  const itens = [primeiro];
-
-  let valorEncontrado = false;
-  for (const opcao of opcoes) {
-    const el = document.createElement("option");
-    el.value = opcao.value;
-    el.textContent = opcao.label;
-    if (opcao.value === valorAtual) {
-      valorEncontrado = true;
-    }
-    itens.push(el);
-  }
-
-  select.replaceChildren(...itens);
-  select.value = valorEncontrado ? valorAtual : "";
-}
-
-function destruirGrafico(mapa, chave) {
-  const existente = mapa.get(chave);
-  if (existente && typeof existente.destroy === "function") {
-    existente.destroy();
-  }
-  mapa.delete(chave);
-}
-
-function alternarEstadoVazio(canvasId, vazioId, semDados, mensagem) {
-  const canvas = document.getElementById(canvasId);
-  const vazio = document.getElementById(vazioId);
-  if (canvas) {
-    canvas.hidden = semDados;
-  }
-  if (vazio) {
-    vazio.hidden = !semDados;
-    if (mensagem) {
-      vazio.textContent = mensagem;
-    }
-  }
-}
-
-export function criarControladorGerencial({ obterEstadoPronto, aoCarregarComSucesso }) {
+export function criarControladorGerencial({
+  obterEstadoPronto,
+  aoCarregarComSucesso,
+  aoAlterarFiltrosCompartilhados,
+}) {
   const graficos = new Map();
   const filtrosIniciais = lerFiltrosCompartilhadosUrl();
   let estadoFiltros = {
@@ -83,6 +36,7 @@ export function criarControladorGerencial({ obterEstadoPronto, aoCarregarComSuce
     categoria: "",
     servico_id: filtrosIniciais.servico_id,
   };
+  let ultimaAssinaturaCompartilhada = assinaturaFiltrosCompartilhados(estadoFiltros);
   let sequenciaRequisicao = 0;
 
   function obterElementosFiltro() {
@@ -182,17 +136,7 @@ export function criarControladorGerencial({ obterEstadoPronto, aoCarregarComSuce
   }
 
   function atualizarMensagemErroApi(mensagem) {
-    const el = document.getElementById("gerencial-erro-api");
-    if (!el) {
-      return;
-    }
-    if (mensagem) {
-      el.textContent = mensagem;
-      el.hidden = false;
-    } else {
-      el.textContent = "";
-      el.hidden = true;
-    }
+    atualizarMensagemErro("gerencial-erro-api", mensagem);
   }
 
   function destruirTodosGraficos() {
@@ -202,16 +146,9 @@ export function criarControladorGerencial({ obterEstadoPronto, aoCarregarComSuce
   }
 
   function renderizarKpis(kpis) {
-    const setText = (id, texto) => {
-      const el = document.getElementById(id);
-      if (el) {
-        el.textContent = texto;
-      }
-    };
-
     const prazo = kpis.os_no_prazo;
-    setText("kpi-os-prazo-valor", formatarPercentual(prazo.pct_no_prazo));
-    setText(
+    atualizarTexto("kpi-os-prazo-valor", formatarPercentual(prazo.pct_no_prazo));
+    atualizarTexto(
       "kpi-os-prazo-detalhe",
       `${formatarInteiro(prazo.os_no_prazo)} no prazo · ` +
         `${formatarInteiro(prazo.os_fora_prazo)} fora · ` +
@@ -219,35 +156,35 @@ export function criarControladorGerencial({ obterEstadoPronto, aoCarregarComSuce
     );
 
     const tma = kpis.tempo_medio_atendimento;
-    setText("kpi-tma-valor", formatarHoras(tma.tempo_medio_horas));
-    setText(
+    atualizarTexto("kpi-tma-valor", formatarHoras(tma.tempo_medio_horas));
+    atualizarTexto(
       "kpi-tma-detalhe",
       `${formatarInteiro(tma.os_concluidas)} OS concluídas consideradas`,
     );
 
     const backlog = kpis.backlog;
-    setText("kpi-backlog-valor", formatarInteiro(backlog.total_backlog));
-    setText(
+    atualizarTexto("kpi-backlog-valor", formatarInteiro(backlog.total_backlog));
+    atualizarTexto(
       "kpi-backlog-ref",
       `Data de Referência: ${formatarDataBr(backlog.data_referencia)}`,
     );
-    setText(
+    atualizarTexto(
       "kpi-backlog-detalhe",
       `${formatarInteiro(backlog.abertas)} abertas · ` +
         `${formatarInteiro(backlog.em_andamento)} em andamento`,
     );
 
     const reinc = kpis.reincidencia;
-    setText("kpi-reincidencia-valor", formatarPercentual(reinc.pct_reincidencia));
-    setText(
+    atualizarTexto("kpi-reincidencia-valor", formatarPercentual(reinc.pct_reincidencia));
+    atualizarTexto(
       "kpi-reincidencia-detalhe",
       `${formatarInteiro(reinc.os_reincidentes)} reincidentes de ` +
         `${formatarInteiro(reinc.os_nao_canceladas)} OS não canceladas`,
     );
 
     const rec = kpis.reclamacoes_por_mil_imoveis;
-    setText("kpi-reclamacoes-valor", formatarDecimal(rec.reclamacoes_por_mil_imoveis));
-    setText(
+    atualizarTexto("kpi-reclamacoes-valor", formatarDecimal(rec.reclamacoes_por_mil_imoveis));
+    atualizarTexto(
       "kpi-reclamacoes-detalhe",
       rec.imoveis_ativos === 0
         ? `${formatarInteiro(rec.reclamacoes)} reclamações · 0 imóveis ativos`
@@ -271,10 +208,16 @@ export function criarControladorGerencial({ obterEstadoPronto, aoCarregarComSuce
       return false;
     }
     limparErroValidacao();
+    const novaAssinatura = assinaturaFiltrosCompartilhados(candidatos);
+    const mudouCompartilhado = novaAssinatura !== ultimaAssinaturaCompartilhada;
     estadoFiltros = candidatos;
+    ultimaAssinaturaCompartilhada = novaAssinatura;
     sincronizarFormularioComEstado();
     sincronizarFiltrosCompartilhadosUrl(estadoFiltros);
     atualizarAvisosEscopo(estadoFiltros);
+    if (mudouCompartilhado) {
+      aoAlterarFiltrosCompartilhados?.();
+    }
     if (obterEstadoPronto()) {
       void carregar();
     }
@@ -289,23 +232,12 @@ export function criarControladorGerencial({ obterEstadoPronto, aoCarregarComSuce
     aplicarFiltrosAtuais({ ...estadoFiltros, [campo]: proximo });
   }
 
-  function prepararCanvasGrafico(chave, canvasId, vazioId, semDados, mensagemVazio) {
-    const ChartCtor = window.Chart;
-    destruirGrafico(graficos, chave);
-    if (semDados) {
-      alternarEstadoVazio(canvasId, vazioId, true, mensagemVazio);
-      return null;
-    }
-    alternarEstadoVazio(canvasId, vazioId, false);
-    const canvas = document.getElementById(canvasId);
-    if (!canvas || typeof ChartCtor !== "function") {
-      return null;
-    }
-    return { ChartCtor, canvas };
+  function prepararCanvas(chave, canvasId, vazioId, semDados, mensagemVazio) {
+    return prepararCanvasGrafico(graficos, chave, canvasId, vazioId, semDados, mensagemVazio);
   }
 
   function renderizarGraficoOsPrazo(serie) {
-    const ctxGrafico = prepararCanvasGrafico(
+    const ctxGrafico = prepararCanvas(
       "os-prazo",
       "chart-gerencial-os-prazo",
       "vazio-gerencial-os-prazo",
@@ -399,7 +331,7 @@ export function criarControladorGerencial({ obterEstadoPronto, aoCarregarComSuce
   }
 
   function renderizarGraficoTempoServico(serie) {
-    const ctxGrafico = prepararCanvasGrafico(
+    const ctxGrafico = prepararCanvas(
       "tempo-servico",
       "chart-gerencial-tempo-servico",
       "vazio-gerencial-tempo-servico",
@@ -473,7 +405,7 @@ export function criarControladorGerencial({ obterEstadoPronto, aoCarregarComSuce
   }
 
   function renderizarGraficoReclamacoesBairro(serie) {
-    const ctxGrafico = prepararCanvasGrafico(
+    const ctxGrafico = prepararCanvas(
       "reclamacoes-bairro",
       "chart-gerencial-reclamacoes-bairro",
       "vazio-gerencial-reclamacoes-bairro",
@@ -547,7 +479,7 @@ export function criarControladorGerencial({ obterEstadoPronto, aoCarregarComSuce
   }
 
   function renderizarGraficoBacklog(backlog) {
-    const ctxGrafico = prepararCanvasGrafico(
+    const ctxGrafico = prepararCanvas(
       "backlog",
       "chart-gerencial-backlog",
       "vazio-gerencial-backlog",
@@ -676,8 +608,23 @@ export function criarControladorGerencial({ obterEstadoPronto, aoCarregarComSuce
       categoria: els.categoria?.value ?? estadoFiltros.categoria,
       servico_id: els.servico?.value ?? estadoFiltros.servico_id,
     };
+    ultimaAssinaturaCompartilhada = assinaturaFiltrosCompartilhados(estadoFiltros);
     sincronizarFormularioComEstado();
     sincronizarFiltrosCompartilhadosUrl(estadoFiltros);
+    atualizarAvisosEscopo(estadoFiltros);
+  }
+
+  function sincronizarComUrl() {
+    const compartilhados = lerFiltrosCompartilhadosUrl();
+    estadoFiltros = {
+      ...estadoFiltros,
+      data_inicio: compartilhados.data_inicio,
+      data_fim: compartilhados.data_fim,
+      bairro: compartilhados.bairro,
+      servico_id: compartilhados.servico_id,
+    };
+    ultimaAssinaturaCompartilhada = assinaturaFiltrosCompartilhados(estadoFiltros);
+    sincronizarFormularioComEstado();
     atualizarAvisosEscopo(estadoFiltros);
   }
 
@@ -769,5 +716,6 @@ export function criarControladorGerencial({ obterEstadoPronto, aoCarregarComSuce
     atualizarMetadadosFiltros,
     carregar,
     limparParaBaseIndisponivel,
+    sincronizarComUrl,
   };
 }

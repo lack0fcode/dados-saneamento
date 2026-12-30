@@ -147,3 +147,97 @@ class GerencialResponse(RespostaBase):
     filtros_aplicados: FiltrosGerencialAplicados
     kpis: GerencialKpis | None
     series: GerencialSeries
+
+
+TipoChamadoFiltro = Literal["reclamação", "solicitação", "informação", "todos"]
+
+
+class FiltrosOperacionalAplicados(BaseModel):
+    data_inicio: date | None = None
+    data_fim: date | None = None
+    bairro: str | None = None
+    servico_id: str | None = None
+    tipo_chamado: TipoChamadoFiltro = "reclamação"
+    busca: str | None = None
+    pagina: int = 1
+    tamanho_pagina: int = 20
+
+
+class KpiVazamentosEntupimentos(BaseModel):
+    vazamentos: int
+    entupimentos: int
+    total_ocorrencias: int
+
+
+class KpiOsReincidentes(BaseModel):
+    total_reincidencias: int
+    imoveis_afetados: int
+
+
+class KpiChamadosOperacional(BaseModel):
+    tipo_filtro: TipoChamadoFiltro
+    total_chamados: int
+    dias_com_chamados: int
+
+
+class KpiPrecipitacao(BaseModel):
+    precipitacao_total_mm: float
+    dias_com_chuva: int
+    dias_medidos: int
+
+
+class OperacionalKpis(BaseModel):
+    vazamentos_entupimentos: KpiVazamentosEntupimentos
+    os_reincidentes: KpiOsReincidentes
+    chamados: KpiChamadosOperacional
+    precipitacao: KpiPrecipitacao
+
+
+class VazamentosEntupimentosBairroItem(BaseModel):
+    bairro: str
+    vazamentos: int
+    entupimentos: int
+    total_ocorrencias: int
+
+
+class ChamadosVsChuvaItem(BaseModel):
+    data: date
+    ano_mes: str
+    precipitacao_mm: float | None
+    chuva_mm: float | None
+    horas_precipitacao: float | None
+    tipo_filtro: TipoChamadoFiltro
+    qtd_chamados: int
+
+
+class ImovelReincidenciaItem(BaseModel):
+    imovel_id: str
+    bairro: str
+    categoria: str
+    status_imovel: str
+    servico_id: str
+    servico_nome: str
+    qtd_reincidencias: int
+    primeira_reincidencia: date
+    ultima_reincidencia: date
+
+
+class ImoveisReincidenciaPaginado(BaseModel):
+    itens: list[ImovelReincidenciaItem]
+    total_itens: int
+    total_sem_busca: int
+    pagina: int
+    tamanho_pagina: int
+    total_paginas: int
+
+
+class OperacionalSeries(BaseModel):
+    vazamentos_entupimentos_bairro: list[VazamentosEntupimentosBairroItem]
+    chamados_vs_chuva: list[ChamadosVsChuvaItem]
+    imoveis_reincidencia: ImoveisReincidenciaPaginado
+
+
+class OperacionalResponse(RespostaBase):
+    filtros_aplicados: FiltrosOperacionalAplicados
+    kpis: OperacionalKpis | None
+    series: OperacionalSeries

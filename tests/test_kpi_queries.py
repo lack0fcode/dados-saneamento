@@ -801,3 +801,167 @@ def test_kpi_queries_gerencial_filters_and_business_rules(db_settings: Settings)
             {"saneamento.servico_id": "SRV-001"},
         )
         assert r06_servico == r06_base
+
+
+def test_kpi_queries_operacional_filters_and_business_rules(db_settings: Settings) -> None:
+    _popular_cenario_controlado(db_settings)
+
+    with psycopg.connect(db_settings.pbi_reader_dsn) as conn:
+        # 05: borda temporal de Reincidência (OS-04 em 2026-02-10 continua reincidente
+        # mesmo com OS-02 em 2026-01-11 fora do Período)
+        _, r05_borda = _executar_kpi_sql(
+            conn,
+            "05_imoveis_reincidencia.sql",
+            {"saneamento.data_inicio": "2026-02-01", "saneamento.data_fim": "2026-02-28"},
+        )
+        assert r05_borda == [
+            (
+                "IMV-A",
+                "Centro",
+                "residencial",
+                "ativo",
+                "SRV-001",
+                "Vazamento",
+                1,
+                date(2026, 2, 10),
+                date(2026, 2, 10),
+            ),
+            (
+                "IMV-B",
+                "Centro",
+                "comercial",
+                "ativo",
+                "SRV-002",
+                "Entupimento",
+                1,
+                date(2026, 2, 5),
+                date(2026, 2, 5),
+            ),
+        ]
+
+        _, r05_srv = _executar_kpi_sql(
+            conn,
+            "05_imoveis_reincidencia.sql",
+            {"saneamento.servico_id": "SRV-002"},
+        )
+        assert r05_srv == [
+            (
+                "IMV-B",
+                "Centro",
+                "comercial",
+                "ativo",
+                "SRV-002",
+                "Entupimento",
+                1,
+                date(2026, 2, 5),
+                date(2026, 2, 5),
+            ),
+        ]
+
+        _, r05_bairro_vazio = _executar_kpi_sql(
+            conn,
+            "05_imoveis_reincidencia.sql",
+            {"saneamento.bairro": "Norte"},
+        )
+        assert r05_bairro_vazio == []
+
+        _, r05_cat = _executar_kpi_sql(
+            conn,
+            "05_imoveis_reincidencia.sql",
+            {"saneamento.categoria": "residencial"},
+        )
+        assert r05_cat == [
+            (
+                "IMV-A",
+                "Centro",
+                "residencial",
+                "ativo",
+                "SRV-001",
+                "Vazamento",
+                2,
+                date(2026, 1, 11),
+                date(2026, 2, 10),
+            ),
+        ]
+
+        # 08: Período por data_abertura, bairro e ignorar saneamento.servico_id
+        _, r08_base = _executar_kpi_sql(conn, "08_vazamentos_entupimentos_bairro.sql")
+        _, r08_srv = _executar_kpi_sql(
+            conn,
+            "08_vazamentos_entupimentos_bairro.sql",
+            {"saneamento.servico_id": "SRV-003"},
+        )
+        assert r08_srv == r08_base
+
+        _, r08_periodo = _executar_kpi_sql(
+            conn,
+            "08_vazamentos_entupimentos_bairro.sql",
+            {"saneamento.data_inicio": "2026-02-01", "saneamento.data_fim": "2026-02-28"},
+        )
+        # Fev não canceladas: OS-04 (Centro, Vazamento), OS-07 e OS-08 (Centro, Entupimento)
+        assert r08_periodo == [
+            ("Centro", 1, 2, 3),
+            ("Norte", 0, 0, 0),
+            ("Sul", 0, 0, 0),
+        ]
+
+        _, r08_bairro = _executar_kpi_sql(
+            conn,
+            "08_vazamentos_entupimentos_bairro.sql",
+            {"saneamento.bairro": "Norte"},
+        )
+        assert r08_bairro == [("Norte", 0, 1, 1)]
+
+        # 09: Período preserva dias com chuva e zero Chamados; bairro recorta só Chamados;
+        # serviço é ignorado; tipo_chamado alterna reclamação/solicitação/informação/todos.
+        _, r09_base = _executar_kpi_sql(conn, "09_chamados_vs_chuva.sql")
+        _, r09_srv = _executar_kpi_sql(
+            conn,
+            "09_chamados_vs_chuva.sql",
+            {"saneamento.servico_id": "SRV-001"},
+        )
+        assert r09_srv == r09_base
+
+        _, r09_norte = _executar_kpi_sql(
+            conn,
+            "09_chamados_vs_chuva.sql",
+            {"saneamento.bairro": "Norte"},
+        )
+        assert [(r[0], r[2], r[5], r[6]) for r in r09_norte] == [
+            (date(2026, 1, 10), Decimal("35.50"), "reclamação", 0),
+            (date(2026, 1, 11), Decimal("0.00"), "reclamação", 0),
+            (date(2026, 1, 12), Decimal("10.00"), "reclamação", 0),
+        ]
+
+        _, r09_centro = _executar_kpi_sql(
+            conn,
+            "09_chamados_vs_chuva.sql",
+            {"saneamento.bairro": "Centro"},
+        )
+        assert [(r[0], r[2], r[6]) for r in r09_centro] == [
+            (date(2026, 1, 10), Decimal("35.50"), 2),
+            (date(2026, 1, 11), Decimal("0.00"), 1),
+            (date(2026, 1, 12), Decimal("10.00"), 0),
+            (date(2026, 1, 13), None, 1),
+        ]
+
+        _, r09_periodo = _executar_kpi_sql(
+            conn,
+            "09_chamados_vs_chuva.sql",
+            {"saneamento.data_inicio": "2026-01-11", "saneamento.data_fim": "2026-01-12"},
+        )
+        assert [(r[0], r[2], r[6]) for r in r09_periodo] == [
+            (date(2026, 1, 11), Decimal("0.00"), 1),
+            (date(2026, 1, 12), Decimal("10.00"), 0),
+        ]
+
+        _, r09_info = _executar_kpi_sql(
+            conn,
+            "09_chamados_vs_chuva.sql",
+            {"saneamento.tipo_chamado": "informação"},
+        )
+        assert [(r[0], r[2], r[5], r[6]) for r in r09_info] == [
+            (date(2026, 1, 10), Decimal("35.50"), "informação", 0),
+            (date(2026, 1, 11), Decimal("0.00"), "informação", 0),
+            (date(2026, 1, 12), Decimal("10.00"), "informação", 1),
+        ]

@@ -506,6 +506,29 @@ globalThis.fetch = async (url) => {
     const payload = gerencialMap[key] || gerencialMap["default"];
     return { ok: true, status: 200, json: async () => payload };
   }
+  if (url.includes("/api/operacional")) {
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        pronto: false,
+        estado: "sem_carga",
+        kpis: null,
+        series: {
+          vazamentos_entupimentos_bairro: [],
+          chamados_vs_chuva: [],
+          imoveis_reincidencia: {
+            itens: [],
+            total_itens: 0,
+            total_sem_busca: 0,
+            pagina: 1,
+            tamanho_pagina: 20,
+            total_paginas: 0,
+          },
+        },
+      }),
+    };
+  }
   return { ok: false, status: 404, json: async () => ({}) };
 };
 

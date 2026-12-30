@@ -365,21 +365,235 @@
           aria-labelledby="tab-operacional"
           hidden="until-found"
         >
-          <div class="panel-body">
-            <div class="panel-card">
-              <h2>Visão Operacional</h2>
-              <p class="panel-lead">
-                Priorização de campo por bairro, investigação de Imóveis críticos com Reincidência e
-                correlação diária entre Chamados e precipitação.
-              </p>
-              <ul class="scope-list">
-                <li>Vazamentos e entupimentos por bairro (excluindo Ordens de Serviço canceladas)</li>
-                <li>Série diária combinada de chuva (mm) vs. Chamados com filtro por tipo</li>
-                <li>Listagem pesquisável de Imóveis com Reincidência por Serviço</li>
-              </ul>
-              <p class="panel-footnote">
-                Estrutura pronta para receber os visuais operacionais sobre os dados de <code>dw</code>.
-              </p>
+          <div class="panel-body view-panel">
+            <search aria-label="Filtros da visão Operacional">
+              <form
+                id="form-filtros-operacional"
+                class="filter-bar"
+                action="/api/operacional"
+                method="GET"
+                novalidate
+              >
+                <div class="filter-group">
+                  <label for="filtro-op-inicio">Período início</label>
+                  <input
+                    type="date"
+                    id="filtro-op-inicio"
+                    name="data_inicio"
+                    aria-describedby="operacional-erro-filtros"
+                  >
+                </div>
+
+                <div class="filter-group">
+                  <label for="filtro-op-fim">Período fim</label>
+                  <input
+                    type="date"
+                    id="filtro-op-fim"
+                    name="data_fim"
+                    aria-describedby="operacional-erro-filtros"
+                  >
+                </div>
+
+                <div class="filter-group">
+                  <label for="filtro-op-bairro">Bairro</label>
+                  <select id="filtro-op-bairro" name="bairro">
+                    <option value="">Todos os bairros</option>
+                  </select>
+                </div>
+
+                <div class="filter-group">
+                  <label for="filtro-op-servico">Serviço</label>
+                  <select id="filtro-op-servico" name="servico_id">
+                    <option value="">Todos os serviços</option>
+                  </select>
+                </div>
+
+                <div class="filter-group">
+                  <label for="filtro-op-tipo-chamado">Tipo de Chamado</label>
+                  <select id="filtro-op-tipo-chamado" name="tipo_chamado">
+                    <option value="reclamação">Reclamação (padrão)</option>
+                    <option value="solicitação">Solicitação</option>
+                    <option value="informação">Informação</option>
+                    <option value="todos">Todos os tipos</option>
+                  </select>
+                </div>
+
+                <div class="filter-actions">
+                  <button type="submit" id="btn-aplicar-filtros-operacional" class="btn-primary">
+                    Aplicar
+                  </button>
+                  <button type="button" id="btn-limpar-filtros-operacional" class="btn-secondary">
+                    Limpar filtros
+                  </button>
+                </div>
+
+                <p
+                  id="operacional-erro-filtros"
+                  class="filter-error"
+                  role="status"
+                  aria-live="polite"
+                  hidden
+                ></p>
+              </form>
+            </search>
+
+            <p id="operacional-status-carregamento" class="view-status" role="status" aria-live="polite" hidden></p>
+            <p id="operacional-erro-api" class="banner banner-warning" role="alert" hidden></p>
+
+            <div id="operacional-conteudo" class="view-content" hidden>
+              <section aria-labelledby="titulo-kpis-operacional">
+                <h2 id="titulo-kpis-operacional" class="visually-hidden">Indicadores principais da visão Operacional</h2>
+                <div class="kpi-grid">
+                  <article class="kpi-card">
+                    <h3 class="kpi-label">Vazamentos e Entupimentos</h3>
+                    <p id="kpi-op-vazamentos-valor" class="kpi-value">—</p>
+                    <p class="kpi-anchor">Âncora: <code>data_abertura</code> da OS</p>
+                    <p id="kpi-op-vazamentos-detalhe" class="kpi-detail">—</p>
+                    <p id="nota-op-vazamentos-servico" class="scope-note" data-aviso-ativo="false">
+                      Fixo nos Serviços Vazamento e Entupimento (ignora filtro de Serviço).
+                    </p>
+                  </article>
+
+                  <article class="kpi-card">
+                    <h3 class="kpi-label">OS Reincidentes</h3>
+                    <p id="kpi-op-reincidentes-valor" class="kpi-value">—</p>
+                    <p class="kpi-anchor">Âncora: <code>data_abertura</code> da OS</p>
+                    <p id="kpi-op-reincidentes-detalhe" class="kpi-detail">—</p>
+                    <p class="scope-note">
+                      Janela de 30 dias avaliada sobre o histórico completo não cancelado antes do Período.
+                    </p>
+                  </article>
+
+                  <article class="kpi-card">
+                    <h3 class="kpi-label">Chamados</h3>
+                    <p id="kpi-op-chamados-valor" class="kpi-value">—</p>
+                    <p class="kpi-anchor">Âncora: <code>data_abertura</code> do Chamado</p>
+                    <p id="kpi-op-chamados-detalhe" class="kpi-detail">—</p>
+                  </article>
+
+                  <article class="kpi-card">
+                    <h3 class="kpi-label">Precipitação total (mm)</h3>
+                    <p id="kpi-op-precipitacao-valor" class="kpi-value">—</p>
+                    <p class="kpi-anchor">Âncora: <code>data</code> da medição</p>
+                    <p id="kpi-op-precipitacao-detalhe" class="kpi-detail">—</p>
+                  </article>
+                </div>
+              </section>
+
+              <section aria-labelledby="titulo-graficos-operacional">
+                <h2 id="titulo-graficos-operacional" class="visually-hidden">Gráficos da visão Operacional</h2>
+                <div class="charts-grid">
+                  <article class="chart-card">
+                    <figure class="chart-figure">
+                      <div class="chart-header">
+                        <h3>Vazamentos e Entupimentos por bairro</h3>
+                        <p class="chart-subtitle">Clique em uma barra para filtrar ou limpar o Bairro (exclui OS canceladas)</p>
+                      </div>
+                      <div class="chart-stage">
+                        <canvas
+                          id="chart-operacional-vazamentos"
+                          role="img"
+                          aria-label="Gráfico de barras empilhadas mostrando Vazamentos e Entupimentos por bairro"
+                        ></canvas>
+                        <p id="vazio-operacional-vazamentos" class="chart-empty" hidden></p>
+                      </div>
+                      <figcaption class="chart-caption">
+                        Fonte: <code>sql/kpis/08_vazamentos_entupimentos_bairro.sql</code>.
+                      </figcaption>
+                    </figure>
+                  </article>
+
+                  <article class="chart-card">
+                    <figure class="chart-figure">
+                      <div class="chart-header">
+                        <h3>Precipitação (mm) vs. Chamados (diário)</h3>
+                        <p id="nota-op-chuva-bairro" class="scope-note" data-aviso-ativo="false">
+                          Filtrar Bairro recorta apenas Chamados; Precipitação (mm) representa a cidade.
+                        </p>
+                        <p id="nota-op-chuva-servico" class="scope-note" data-aviso-ativo="false">
+                          Não filtrado por Serviço (fato_chamado sem vínculo de Serviço).
+                        </p>
+                      </div>
+                      <div class="chart-stage">
+                        <canvas
+                          id="chart-operacional-chuva"
+                          role="img"
+                          aria-label="Gráfico combinado diário de precipitação em milímetros e quantidade de Chamados"
+                        ></canvas>
+                        <p id="vazio-operacional-chuva" class="chart-empty" hidden></p>
+                      </div>
+                      <figcaption class="chart-caption">
+                        Fonte: <code>sql/kpis/09_chamados_vs_chuva.sql</code> (preserva dias com chuva e zero Chamados).
+                      </figcaption>
+                    </figure>
+                  </article>
+                </div>
+              </section>
+
+              <section class="panel-card" aria-labelledby="titulo-tabela-op-reincidencia">
+                <div class="section-header">
+                  <div>
+                    <h2 id="titulo-tabela-op-reincidencia">Imóveis com Reincidência</h2>
+                    <p class="chart-subtitle">
+                      Ordens de Serviço não canceladas com outra do mesmo Serviço no mesmo Imóvel nos 30 dias anteriores.
+                    </p>
+                  </div>
+                  <search aria-label="Buscar na tabela de Imóveis com Reincidência">
+                    <form id="form-busca-op-reincidencia" class="table-search-form" novalidate>
+                      <label for="filtro-op-busca" class="visually-hidden">Buscar Imóvel, bairro ou Serviço</label>
+                      <input
+                        type="search"
+                        id="filtro-op-busca"
+                        name="busca"
+                        placeholder="Buscar imóvel, bairro ou serviço…"
+                      >
+                      <button type="submit" class="btn-primary">Buscar</button>
+                      <button type="button" id="btn-limpar-op-busca" class="btn-secondary">Limpar</button>
+                    </form>
+                  </search>
+                </div>
+
+                <div
+                  tabindex="0"
+                  role="region"
+                  aria-labelledby="titulo-tabela-op-reincidencia"
+                  class="table-wrapper"
+                >
+                  <table class="data-table table-reincidencia">
+                    <thead>
+                      <tr>
+                        <th scope="col">Imóvel</th>
+                        <th scope="col">Bairro</th>
+                        <th scope="col">Categoria</th>
+                        <th scope="col">Status cadastral</th>
+                        <th scope="col">Serviço</th>
+                        <th scope="col" class="num-col">Reincidências</th>
+                        <th scope="col">Primeira</th>
+                        <th scope="col">Última</th>
+                      </tr>
+                    </thead>
+                    <tbody id="tbody-op-reincidencia"></tbody>
+                  </table>
+                </div>
+                <p id="vazio-op-reincidencia" class="table-empty" hidden>
+                  Nenhum Imóvel com Reincidência encontrado para os filtros aplicados.
+                </p>
+
+                <div class="pagination-bar">
+                  <p id="info-op-paginacao" class="pagination-info" role="status" aria-live="polite">—</p>
+                  <div class="pagination-actions">
+                    <button type="button" id="btn-op-pag-anterior" class="btn-secondary" disabled>
+                      Anterior
+                    </button>
+                    <button type="button" id="btn-op-pag-proxima" class="btn-secondary" disabled>
+                      Próxima
+                    </button>
+                  </div>
+                </div>
+                <p class="panel-footnote">
+                  Fonte: <code>sql/kpis/05_imoveis_reincidencia.sql</code>.
+                </p>
+              </section>
             </div>
           </div>
         </section>

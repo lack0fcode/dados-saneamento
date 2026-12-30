@@ -61,3 +61,45 @@ export function montarQueryGerencial(filtros) {
   }
   return params;
 }
+
+export function montarQueryOperacional(filtros) {
+  const params = new URLSearchParams();
+  const campos = ["data_inicio", "data_fim", "bairro", "servico_id", "tipo_chamado", "busca"];
+  for (const campo of campos) {
+    const valor = limparValor(filtros?.[campo]);
+    if (valor) {
+      params.set(campo, valor);
+    }
+  }
+  if (filtros?.pagina) {
+    params.set("pagina", String(filtros.pagina));
+  }
+  if (filtros?.tamanho_pagina) {
+    params.set("tamanho_pagina", String(filtros.tamanho_pagina));
+  }
+  return params;
+}
+
+export function montarQueryQualidade(filtros) {
+  const params = new URLSearchParams();
+  const campos = ["fonte", "motivo", "busca"];
+  for (const campo of campos) {
+    const valor = limparValor(filtros?.[campo]);
+    if (valor) {
+      params.set(campo, valor);
+    }
+  }
+  if (filtros?.pagina) {
+    params.set("pagina", String(filtros.pagina));
+  }
+  if (filtros?.tamanho_pagina) {
+    params.set("tamanho_pagina", String(filtros.tamanho_pagina));
+  }
+  return params;
+}
+
+export function assinaturaFiltrosCompartilhados(filtros) {
+  return CHAVES_URL_COMPARTILHADAS.map((chave) => `${chave}=${limparValor(filtros?.[chave])}`).join(
+    "&",
+  );
+}

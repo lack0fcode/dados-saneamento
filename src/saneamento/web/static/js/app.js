@@ -207,30 +207,101 @@ function renderizarFiltros(filtros) {
 
 let dadosProntos = false;
 let abaAtiva = "gerencial";
+let ultimosFiltrosMeta = null;
 const abasCarregadas = new Set();
+const controladoresLazy = new Map();
+const promessasModulos = new Map();
 
 const gerencialController = criarControladorGerencial({
   obterEstadoPronto: () => dadosProntos,
   aoCarregarComSucesso: () => {
     abasCarregadas.add("gerencial");
   },
+  aoAlterarFiltrosCompartilhados: () => {
+    abasCarregadas.delete("operacional");
+    controladoresLazy.get("operacional")?.sincronizarComUrl?.();
+  },
 });
 
-const loadersPorAba = {
-  gerencial: () => gerencialController.carregar(),
+const factoriesLazy = {
+  operacional: async () => {
+    const mod = await import("./views/operacional.js");
+    return mod.criarControladorOperacional({
+      obterEstadoPronto: () => dadosProntos,
+      aoCarregarComSucesso: () => {
+        abasCarregadas.add("operacional");
+      },
+      aoAlterarFiltrosCompartilhados: () => {
+        abasCarregadas.delete("gerencial");
+        gerencialController.sincronizarComUrl();
+      },
+    });
+  },
 };
+
+async function obterControladorLazy(abaId) {
+  if (controladoresLazy.has(abaId)) {
+    return controladoresLazy.get(abaId);
+  }
+  const factory = factoriesLazy[abaId];
+  if (!factory) {
+    return null;
+  }
+  if (!promessasModulos.has(abaId)) {
+    promessasModulos.set(
+      abaId,
+      factory()
+        .then((ctrl) => {
+          controladoresLazy.set(abaId, ctrl);
+          if (ultimosFiltrosMeta) {
+            ctrl.atualizarMetadadosFiltros?.(ultimosFiltrosMeta);
+          }
+          return ctrl;
+        })
+        .catch((err) => {
+          promessasModulos.delete(abaId);
+          throw err;
+        }),
+    );
+  }
+  return promessasModulos.get(abaId);
+}
 
 async function carregarAbaSeNecessario(abaId) {
   if (!dadosProntos || abasCarregadas.has(abaId)) {
     return;
   }
-  const loader = loadersPorAba[abaId];
-  if (!loader) {
+  if (abaId === "gerencial") {
+    const ok = await gerencialController.carregar();
+    if (ok) {
+      abasCarregadas.add("gerencial");
+    }
     return;
   }
-  const ok = await loader();
+  let ctrl;
+  try {
+    ctrl = await obterControladorLazy(abaId);
+  } catch (err) {
+    console.error(`Falha ao carregar módulo da aba ${abaId}:`, err);
+    return;
+  }
+  if (!ctrl || abaAtiva !== abaId || !dadosProntos) {
+    return;
+  }
+  ctrl.sincronizarComUrl?.();
+  if (ultimosFiltrosMeta) {
+    ctrl.atualizarMetadadosFiltros?.(ultimosFiltrosMeta);
+  }
+  const ok = await ctrl.carregar();
   if (ok) {
     abasCarregadas.add(abaId);
+  }
+}
+
+function limparTodosControladores() {
+  gerencialController.limparParaBaseIndisponivel();
+  for (const ctrl of controladoresLazy.values()) {
+    ctrl.limparParaBaseIndisponivel?.();
   }
 }
 
@@ -265,7 +336,8 @@ async function carregarDados() {
     } catch (err) {
       console.error("Falha ao consultar API local:", err);
       dadosProntos = false;
-      gerencialController.limparParaBaseIndisponivel();
+      ultimosFiltrosMeta = null;
+      limparTodosControladores();
       renderizarStatus({
         pronto: false,
         estado: "erro",
@@ -285,10 +357,15 @@ async function carregarDados() {
     renderizarFiltros(filtrosData);
 
     if (dadosProntos) {
+      ultimosFiltrosMeta = filtrosData;
       gerencialController.atualizarMetadadosFiltros(filtrosData);
+      for (const ctrl of controladoresLazy.values()) {
+        ctrl.atualizarMetadadosFiltros?.(filtrosData);
+      }
       await carregarAbaSeNecessario(abaAtiva);
     } else {
-      gerencialController.limparParaBaseIndisponivel();
+      ultimosFiltrosMeta = null;
+      limparTodosControladores();
     }
   } finally {
     if (botao) {

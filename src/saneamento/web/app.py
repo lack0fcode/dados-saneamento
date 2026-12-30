@@ -9,11 +9,15 @@ from fastapi.staticfiles import StaticFiles
 from saneamento.config import WebSettings, load_web_settings
 from saneamento.web.db import obter_metadados_filtros, obter_status_cargas
 from saneamento.web.gerencial import obter_dados_gerencial
+from saneamento.web.operacional import obter_dados_operacional
 from saneamento.web.schemas import (
     FiltrosGerencialAplicados,
+    FiltrosOperacionalAplicados,
     FiltrosResponse,
     GerencialResponse,
+    OperacionalResponse,
     StatusResponse,
+    TipoChamadoFiltro,
 )
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -24,6 +28,32 @@ def _normalizar_filtro(valor: str | None) -> str | None:
         return None
     limpo = valor.strip()
     return limpo or None
+
+
+def _validar_periodo(data_inicio: date | None, data_fim: date | None) -> None:
+    if data_inicio is not None and data_fim is not None and data_inicio > data_fim:
+        raise HTTPException(
+            status_code=422,
+            detail="data_inicio deve ser menor ou igual a data_fim.",
+        )
+
+
+def _normalizar_tipo_chamado(valor: str) -> TipoChamadoFiltro:
+    limpo = valor.strip().lower()
+    if limpo == "reclamação":
+        return "reclamação"
+    if limpo == "solicitação":
+        return "solicitação"
+    if limpo == "informação":
+        return "informação"
+    if limpo == "todos":
+        return "todos"
+    raise HTTPException(
+        status_code=422,
+        detail=(
+            "tipo_chamado inválido. Valores aceitos: reclamação, solicitação, informação, todos."
+        ),
+    )
 
 
 def create_app(settings: WebSettings | None = None) -> FastAPI:
@@ -60,11 +90,7 @@ def create_app(settings: WebSettings | None = None) -> FastAPI:
         categoria: Annotated[str | None, Query()] = None,
         servico_id: Annotated[str | None, Query()] = None,
     ) -> GerencialResponse:
-        if data_inicio is not None and data_fim is not None and data_inicio > data_fim:
-            raise HTTPException(
-                status_code=422,
-                detail="data_inicio deve ser menor ou igual a data_fim.",
-            )
+        _validar_periodo(data_inicio, data_fim)
         filtros_aplicados = FiltrosGerencialAplicados(
             data_inicio=data_inicio,
             data_fim=data_fim,
@@ -73,5 +99,29 @@ def create_app(settings: WebSettings | None = None) -> FastAPI:
             servico_id=_normalizar_filtro(servico_id),
         )
         return obter_dados_gerencial(web_settings, filtros_aplicados)
+
+    @app.get("/api/operacional", response_model=OperacionalResponse)
+    def operacional(
+        data_inicio: Annotated[date | None, Query()] = None,
+        data_fim: Annotated[date | None, Query()] = None,
+        bairro: Annotated[str | None, Query()] = None,
+        servico_id: Annotated[str | None, Query()] = None,
+        tipo_chamado: Annotated[str, Query()] = "reclamação",
+        busca: Annotated[str | None, Query()] = None,
+        pagina: Annotated[int, Query(ge=1)] = 1,
+        tamanho_pagina: Annotated[int, Query(ge=1, le=100)] = 20,
+    ) -> OperacionalResponse:
+        _validar_periodo(data_inicio, data_fim)
+        filtros_aplicados = FiltrosOperacionalAplicados(
+            data_inicio=data_inicio,
+            data_fim=data_fim,
+            bairro=_normalizar_filtro(bairro),
+            servico_id=_normalizar_filtro(servico_id),
+            tipo_chamado=_normalizar_tipo_chamado(tipo_chamado),
+            busca=_normalizar_filtro(busca),
+            pagina=pagina,
+            tamanho_pagina=tamanho_pagina,
+        )
+        return obter_dados_operacional(web_settings, filtros_aplicados)
 
     return app
