@@ -643,3 +643,147 @@ def test_all_kpi_queries_execute_and_reconcile_on_generated_load(db_settings: Se
             (resultado.carga_id + 1, "falha"),
             (resultado.carga_id, "sucesso"),
         ]
+
+
+def test_kpi_queries_gerencial_filters_and_business_rules(db_settings: Settings) -> None:
+    _popular_cenario_controlado(db_settings)
+
+    with psycopg.connect(db_settings.pbi_reader_dsn) as conn:
+        # 01: âncora data_conclusao, bairro/categoria e servico_id
+        _, r01_periodo = _executar_kpi_sql(
+            conn,
+            "01_os_no_prazo_mensal.sql",
+            {"saneamento.data_inicio": "2026-02-01", "saneamento.data_fim": "2026-02-28"},
+        )
+        assert r01_periodo == [("2026-02", 1, 1, 0, Decimal("100.00"))]
+
+        _, r01_cat = _executar_kpi_sql(
+            conn,
+            "01_os_no_prazo_mensal.sql",
+            {"saneamento.bairro": "Centro", "saneamento.categoria": "comercial"},
+        )
+        assert r01_cat == []
+
+        _, r01_srv = _executar_kpi_sql(
+            conn,
+            "01_os_no_prazo_mensal.sql",
+            {"saneamento.servico_id": "SRV-002"},
+        )
+        assert r01_srv == []
+
+        # 02: âncora data_conclusao preserva LEFT JOIN; servico_id filtra dim_servico
+        _, r02_periodo = _executar_kpi_sql(
+            conn,
+            "02_tempo_medio_atendimento_servico.sql",
+            {"saneamento.data_inicio": "2026-01-01", "saneamento.data_fim": "2026-01-31"},
+        )
+        assert r02_periodo == [
+            ("SRV-001", "Vazamento", 24, 2, Decimal("24.50")),
+            ("SRV-002", "Entupimento", 24, 0, None),
+            ("SRV-003", "Inspeção", 48, 0, None),
+        ]
+
+        _, r02_srv = _executar_kpi_sql(
+            conn,
+            "02_tempo_medio_atendimento_servico.sql",
+            {"saneamento.servico_id": "SRV-001"},
+        )
+        assert r02_srv == [("SRV-001", "Vazamento", 24, 3, Decimal("19.67"))]
+
+        _, r02_norte = _executar_kpi_sql(
+            conn,
+            "02_tempo_medio_atendimento_servico.sql",
+            {"saneamento.bairro": "Norte"},
+        )
+        assert r02_norte == [
+            ("SRV-001", "Vazamento", 24, 0, None),
+            ("SRV-002", "Entupimento", 24, 0, None),
+            ("SRV-003", "Inspeção", 48, 0, None),
+        ]
+
+        # 03: Backlog imune a Período; filtra por bairro, categoria e servico_id
+        _, r03_periodo = _executar_kpi_sql(
+            conn,
+            "03_backlog_ordens_servico.sql",
+            {"saneamento.data_inicio": "2026-01-01", "saneamento.data_fim": "2026-01-15"},
+        )
+        assert r03_periodo == [(date(2026, 3, 15), 4, 3, 1)]
+
+        _, r03_filtrado = _executar_kpi_sql(
+            conn,
+            "03_backlog_ordens_servico.sql",
+            {
+                "saneamento.bairro": "Centro",
+                "saneamento.categoria": "comercial",
+                "saneamento.servico_id": "SRV-002",
+            },
+        )
+        assert r03_filtrado == [(date(2026, 3, 15), 2, 1, 1)]
+
+        _, r03_vazio = _executar_kpi_sql(
+            conn,
+            "03_backlog_ordens_servico.sql",
+            {"saneamento.servico_id": "SRV-003"},
+        )
+        assert r03_vazio == [(date(2026, 3, 15), 0, 0, 0)]
+
+        # 04: Reincidência calculada antes do filtro de Período (borda temporal)
+        _, r04_borda = _executar_kpi_sql(
+            conn,
+            "04_reincidencia.sql",
+            {
+                "saneamento.data_inicio": "2026-02-01",
+                "saneamento.data_fim": "2026-02-28",
+                "saneamento.servico_id": "SRV-001",
+            },
+        )
+        assert r04_borda == [(1, 1, Decimal("100.00"))]
+
+        _, r04_comercial = _executar_kpi_sql(
+            conn,
+            "04_reincidencia.sql",
+            {"saneamento.categoria": "comercial"},
+        )
+        assert r04_comercial == [(2, 1, Decimal("50.00"))]
+
+        _, r04_sul = _executar_kpi_sql(
+            conn,
+            "04_reincidencia.sql",
+            {"saneamento.bairro": "Sul"},
+        )
+        assert r04_sul == [(0, 0, None)]
+
+        # 06: Categoria filtra numerador e denominador; Serviço não altera KPI 5
+        _, r06_base = _executar_kpi_sql(conn, "06_reclamacoes_por_mil_imoveis.sql")
+
+        _, r06_comercial = _executar_kpi_sql(
+            conn,
+            "06_reclamacoes_por_mil_imoveis.sql",
+            {"saneamento.categoria": "comercial"},
+        )
+        assert r06_comercial == [("Centro", 1, 1, 1, Decimal("1000.00"))]
+
+        _, r06_sul = _executar_kpi_sql(
+            conn,
+            "06_reclamacoes_por_mil_imoveis.sql",
+            {"saneamento.bairro": "Sul", "saneamento.categoria": "residencial"},
+        )
+        assert r06_sul == [("Sul", 1, 0, 1, None)]
+
+        _, r06_periodo = _executar_kpi_sql(
+            conn,
+            "06_reclamacoes_por_mil_imoveis.sql",
+            {"saneamento.data_inicio": "2026-01-11", "saneamento.data_fim": "2026-01-13"},
+        )
+        assert r06_periodo == [
+            ("Centro", 2, 2, 3, Decimal("1000.00")),
+            ("Norte", 0, 1, 1, Decimal("0.00")),
+            ("Sul", 0, 0, 1, None),
+        ]
+
+        _, r06_servico = _executar_kpi_sql(
+            conn,
+            "06_reclamacoes_por_mil_imoveis.sql",
+            {"saneamento.servico_id": "SRV-001"},
+        )
+        assert r06_servico == r06_base

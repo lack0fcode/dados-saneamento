@@ -328,7 +328,7 @@ def test_index_and_static_assets_are_100_percent_offline() -> None:
         "Atualizar dados",
         "/static/vendor/chart.umd.min.js",
         "/static/app.css",
-        "/static/app.js",
+        '<script type="module" src="/static/js/app.js"></script>',
     ):
         assert label in html
 
@@ -343,10 +343,14 @@ def test_index_and_static_assets_are_100_percent_offline() -> None:
     assert css_resp.status_code == 200
     assert "@layer" in css_resp.text
 
-    js_resp = client.get("/static/app.js")
-    assert js_resp.status_code == 200
-    assert "/api/status" in js_resp.text
-    assert "/api/filtros" in js_resp.text
+    for modulo in ("app.js", "gerencial.js", "state.js", "formatters.js"):
+        mod_resp = client.get(f"/static/js/{modulo}")
+        assert mod_resp.status_code == 200, f"Módulo ausente: /static/js/{modulo}"
+
+    app_js_resp = client.get("/static/js/app.js")
+    assert "/api/status" in app_js_resp.text
+    assert "/api/filtros" in app_js_resp.text
+    assert not (WEB_SRC_DIR / "static" / "app.js").exists()
 
 
 def test_web_reader_connection_is_strictly_read_only_pbi_reader(db_settings: Settings) -> None:
@@ -417,12 +421,12 @@ def _executar_app_js_com_payloads(
         pytest.skip("node não instalado no ambiente")
 
     html = (WEB_SRC_DIR / "static" / "index.html").read_text(encoding="utf-8")
-    js_path = WEB_SRC_DIR / "static" / "app.js"
+    js_path = WEB_SRC_DIR / "static" / "js" / "app.js"
     ids = re.findall(r'\bid="([^"]+)"', html)
 
     harness = """
-const fs = require("fs");
-const vm = require("vm");
+import { pathToFileURL } from "node:url";
+
 const [jsPath, idsJson, statusJson, filtrosJson] = process.argv.slice(1);
 const ids = JSON.parse(idsJson);
 const statusData = JSON.parse(statusJson);
@@ -433,62 +437,99 @@ for (const id of ids) {
     id,
     dataset: {},
     textContent: "",
+    innerHTML: "",
+    value: "",
+    min: "",
+    max: "",
     hidden: false,
     disabled: false,
-    setAttribute() {},
-    removeAttribute() {},
+    children: [],
+    appendChild(child) { this.children.push(child); return child; },
+    replaceChildren(...items) { this.children = items; },
+    setAttribute(k, v) { this[k] = String(v); },
+    removeAttribute(k) { delete this[k]; },
     addEventListener() {},
     scrollIntoView() {},
     focus() {},
+    getContext() { return {}; },
   };
 }
 let domReady = null;
 const consoleErrors = [];
-const sandbox = {
-  Intl,
-  Promise,
-  JSON,
-  Error,
-  Date,
-  Map,
-  Array,
-  String,
-  console: { error: (...args) => consoleErrors.push(args.map(String).join(" ")) },
-  window: { Chart: Object.assign(function() {}, { version: "4.4.7" }) },
-  document: {
-    title: "",
-    getElementById: (id) => elements[id] || null,
-    querySelectorAll: () => [],
-    addEventListener: (ev, fn) => { if (ev === "DOMContentLoaded") domReady = fn; },
+const emptyGerencial = {
+  pronto: false,
+  estado: "sem_carga",
+  data_referencia_padrao: null,
+  mensagem: null,
+  comando_sugerido: "make run",
+  filtros_aplicados: {},
+  kpis: null,
+  series: {
+    os_no_prazo_mensal: [],
+    tempo_medio_por_servico: [],
+    reclamacoes_por_bairro: [],
+    backlog_composicao: null,
   },
-  fetch: async (url) => ({
-    ok: true,
-    status: 200,
-    json: async () => (url.includes("/api/status") ? statusData : filtrosData),
-  }),
 };
-vm.runInNewContext(fs.readFileSync(jsPath, "utf8"), sandbox, { filename: jsPath });
-Promise.resolve(domReady()).then(() => new Promise((r) => setTimeout(r, 20))).then(() => {
-  process.stdout.write(JSON.stringify({
-    consoleErrors,
-    estadoPill: elements["status-carga"].dataset.estado || null,
-    textoPill: elements["status-carga-texto"].textContent,
-    bannerHidden: elements["banner-estado"].hidden,
-    bannerTitulo: elements["banner-estado-titulo"].textContent,
-    bannerComando: elements["banner-estado-comando"].textContent,
-    stripHidden: elements["resumo-filtros"].hidden,
-    metaDataRef: elements["meta-data-referencia"].textContent,
-    metaBairros: elements["meta-bairros"].textContent,
-    metaServicos: elements["meta-servicos"].textContent,
-    metaFontes: elements["meta-fontes"].textContent,
-    metaTiposChamado: elements["meta-tipos-chamado"].textContent,
-    metaMotivosRejeicao: elements["meta-motivos-rejeicao"].textContent,
-  }));
+const windowObj = {
+  Chart: Object.assign(function() { this.destroy = () => {}; }, { version: "4.4.7" }),
+  location: { pathname: "/", search: "", hash: "" },
+  history: { replaceState() {} },
+};
+globalThis.window = windowObj;
+globalThis.history = windowObj.history;
+globalThis.console = {
+  ...console,
+  error: (...args) => consoleErrors.push(args.map(String).join(" ")),
+};
+globalThis.document = {
+  title: "",
+  getElementById: (id) => elements[id] || null,
+  querySelectorAll: () => [],
+  createElement: (tag) => ({
+    tagName: tag.toUpperCase(),
+    value: "",
+    textContent: "",
+    dataset: {},
+    children: [],
+    setAttribute() {},
+    appendChild(child) { this.children.push(child); return child; },
+  }),
+  addEventListener: (ev, fn) => { if (ev === "DOMContentLoaded") domReady = fn; },
+};
+globalThis.fetch = async (url) => ({
+  ok: true,
+  status: 200,
+  json: async () => {
+    if (url.includes("/api/status")) return statusData;
+    if (url.includes("/api/filtros")) return filtrosData;
+    return emptyGerencial;
+  },
 });
+
+await import(pathToFileURL(jsPath).href);
+await Promise.resolve(domReady());
+await new Promise((r) => setTimeout(r, 25));
+process.stdout.write(JSON.stringify({
+  consoleErrors,
+  estadoPill: elements["status-carga"].dataset.estado || null,
+  textoPill: elements["status-carga-texto"].textContent,
+  bannerHidden: elements["banner-estado"].hidden,
+  bannerTitulo: elements["banner-estado-titulo"].textContent,
+  bannerComando: elements["banner-estado-comando"].textContent,
+  stripHidden: elements["resumo-filtros"].hidden,
+  metaDataRef: elements["meta-data-referencia"].textContent,
+  metaBairros: elements["meta-bairros"].textContent,
+  metaServicos: elements["meta-servicos"].textContent,
+  metaFontes: elements["meta-fontes"].textContent,
+  metaTiposChamado: elements["meta-tipos-chamado"].textContent,
+  metaMotivosRejeicao: elements["meta-motivos-rejeicao"].textContent,
+}));
 """
     proc = subprocess.run(
         [
             node,
+            "--input-type=module",
             "-e",
             harness,
             str(js_path),

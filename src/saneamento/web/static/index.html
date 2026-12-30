@@ -6,7 +6,7 @@
   <title>Gerencial | Central de Dados de Esgoto e Atendimento</title>
   <link rel="stylesheet" href="/static/app.css">
   <script src="/static/vendor/chart.umd.min.js" defer></script>
-  <script src="/static/app.js" defer></script>
+  <script type="module" src="/static/js/app.js"></script>
 </head>
 <body>
   <a href="#titulo-principal" class="skip-link visually-hidden">Ir para o conteúdo principal</a>
@@ -145,22 +145,216 @@
           aria-labelledby="tab-gerencial"
           tabindex="0"
         >
-          <div class="panel-body">
-            <div class="panel-card">
-              <h2>Visão Gerencial</h2>
-              <p class="panel-lead">
-                Acompanhamento dos KPIs executivos do serviço de esgoto e atendimento com paridade às
-                consultas oficiais em <code>sql/kpis/</code>.
-              </p>
-              <ul class="scope-list">
-                <li>OS no prazo (%) e evolução mensal de Ordens de Serviço concluídas</li>
-                <li>Tempo médio de atendimento por Serviço comparado ao prazo padrão</li>
-                <li>Backlog na Data de Referência (<code>aberta</code> vs. <code>em_andamento</code>)</li>
-                <li>Reincidência (%) em janela de 30 dias corridos e Reclamações por mil Imóveis ativos</li>
-              </ul>
-              <p class="panel-footnote">
-                Estrutura pronta para receber os visuais gerenciais sobre os dados de <code>dw</code>.
-              </p>
+          <div class="panel-body gerencial-panel">
+            <search aria-label="Filtros da visão Gerencial">
+              <form
+                id="form-filtros-gerencial"
+                class="filter-bar"
+                action="/api/gerencial"
+                method="GET"
+                novalidate
+              >
+                <div class="filter-group">
+                  <label for="filtro-gerencial-inicio">Período início</label>
+                  <input
+                    type="date"
+                    id="filtro-gerencial-inicio"
+                    name="data_inicio"
+                    aria-describedby="gerencial-erro-filtros"
+                  >
+                </div>
+
+                <div class="filter-group">
+                  <label for="filtro-gerencial-fim">Período fim</label>
+                  <input
+                    type="date"
+                    id="filtro-gerencial-fim"
+                    name="data_fim"
+                    aria-describedby="gerencial-erro-filtros"
+                  >
+                </div>
+
+                <div class="filter-group">
+                  <label for="filtro-gerencial-bairro">Bairro</label>
+                  <select id="filtro-gerencial-bairro" name="bairro">
+                    <option value="">Todos os bairros</option>
+                  </select>
+                </div>
+
+                <div class="filter-group">
+                  <label for="filtro-gerencial-categoria">Categoria</label>
+                  <select id="filtro-gerencial-categoria" name="categoria">
+                    <option value="">Todas as categorias</option>
+                  </select>
+                </div>
+
+                <div class="filter-group">
+                  <label for="filtro-gerencial-servico">Serviço</label>
+                  <select id="filtro-gerencial-servico" name="servico_id">
+                    <option value="">Todos os serviços</option>
+                  </select>
+                </div>
+
+                <div class="filter-actions">
+                  <button type="submit" id="btn-aplicar-filtros-gerencial" class="btn-primary">
+                    Aplicar
+                  </button>
+                  <button type="button" id="btn-limpar-filtros-gerencial" class="btn-secondary">
+                    Limpar filtros
+                  </button>
+                </div>
+
+                <p
+                  id="gerencial-erro-filtros"
+                  class="filter-error"
+                  role="status"
+                  aria-live="polite"
+                  hidden
+                ></p>
+              </form>
+            </search>
+
+            <p id="gerencial-status-carregamento" class="view-status" role="status" aria-live="polite" hidden></p>
+            <p id="gerencial-erro-api" class="banner banner-warning" role="alert" hidden></p>
+
+            <div id="gerencial-conteudo" class="gerencial-content" hidden>
+              <section aria-labelledby="titulo-kpis-gerencial">
+                <h2 id="titulo-kpis-gerencial" class="visually-hidden">Indicadores principais da visão Gerencial</h2>
+                <div class="kpi-grid">
+                  <article class="kpi-card">
+                    <h3 class="kpi-label">OS no prazo (%)</h3>
+                    <p id="kpi-os-prazo-valor" class="kpi-value">—</p>
+                    <p class="kpi-anchor">Âncora: <code>data_conclusao</code></p>
+                    <p id="kpi-os-prazo-detalhe" class="kpi-detail">—</p>
+                  </article>
+
+                  <article class="kpi-card">
+                    <h3 class="kpi-label">Tempo médio de atendimento (h)</h3>
+                    <p id="kpi-tma-valor" class="kpi-value">—</p>
+                    <p class="kpi-anchor">Âncora: <code>data_conclusao</code></p>
+                    <p id="kpi-tma-detalhe" class="kpi-detail">—</p>
+                  </article>
+
+                  <article class="kpi-card">
+                    <h3 class="kpi-label">Backlog</h3>
+                    <p id="kpi-backlog-valor" class="kpi-value">—</p>
+                    <p id="kpi-backlog-ref" class="kpi-anchor">Data de Referência: —</p>
+                    <p id="kpi-backlog-detalhe" class="kpi-detail">—</p>
+                    <p id="nota-backlog-periodo" class="scope-note" data-aviso-ativo="false">
+                      Não recortado por Período (posição fixa na Data de Referência).
+                    </p>
+                  </article>
+
+                  <article class="kpi-card">
+                    <h3 class="kpi-label">Reincidência (%)</h3>
+                    <p id="kpi-reincidencia-valor" class="kpi-value">—</p>
+                    <p class="kpi-anchor">Âncora: <code>data_abertura</code></p>
+                    <p id="kpi-reincidencia-detalhe" class="kpi-detail">—</p>
+                    <p class="scope-note">
+                      Janela de 30 dias sobre o histórico completo não cancelado.
+                    </p>
+                  </article>
+
+                  <article class="kpi-card">
+                    <h3 class="kpi-label">Reclamações por mil imóveis</h3>
+                    <p id="kpi-reclamacoes-valor" class="kpi-value">—</p>
+                    <p class="kpi-anchor">Âncora: <code>data_abertura</code> do Chamado</p>
+                    <p id="kpi-reclamacoes-detalhe" class="kpi-detail">—</p>
+                    <p id="nota-reclamacoes-servico" class="scope-note" data-aviso-ativo="false">
+                      Não filtrado por Serviço (fato_chamado sem vínculo de Serviço).
+                    </p>
+                  </article>
+                </div>
+              </section>
+
+              <section aria-labelledby="titulo-graficos-gerencial">
+                <h2 id="titulo-graficos-gerencial" class="visually-hidden">Gráficos da visão Gerencial</h2>
+                <div class="charts-grid">
+                  <article class="chart-card">
+                    <figure class="chart-figure">
+                      <div class="chart-header">
+                        <h3>OS concluídas e OS no prazo (%) por mês</h3>
+                        <p class="chart-subtitle">Evolução mensal por <code>data_conclusao</code></p>
+                      </div>
+                      <div class="chart-stage">
+                        <canvas
+                          id="chart-gerencial-os-prazo"
+                          role="img"
+                          aria-label="Gráfico combinado de colunas e linha mostrando Ordens de Serviço concluídas e percentual no prazo por mês"
+                        ></canvas>
+                        <p id="vazio-gerencial-os-prazo" class="chart-empty" hidden></p>
+                      </div>
+                      <figcaption class="chart-caption">
+                        Fonte: <code>sql/kpis/01_os_no_prazo_mensal.sql</code> (exclui Ordens de Serviço canceladas).
+                      </figcaption>
+                    </figure>
+                  </article>
+
+                  <article class="chart-card">
+                    <figure class="chart-figure">
+                      <div class="chart-header">
+                        <h3>Tempo médio vs. prazo padrão por Serviço</h3>
+                        <p class="chart-subtitle">Clique em uma barra para preencher ou limpar o filtro de Serviço</p>
+                      </div>
+                      <div class="chart-stage">
+                        <canvas
+                          id="chart-gerencial-tempo-servico"
+                          role="img"
+                          aria-label="Gráfico de barras horizontais comparando o tempo médio de atendimento com o prazo padrão em horas por Serviço"
+                        ></canvas>
+                        <p id="vazio-gerencial-tempo-servico" class="chart-empty" hidden></p>
+                      </div>
+                      <figcaption class="chart-caption">
+                        Fonte: <code>sql/kpis/02_tempo_medio_atendimento_servico.sql</code>.
+                      </figcaption>
+                    </figure>
+                  </article>
+
+                  <article class="chart-card">
+                    <figure class="chart-figure">
+                      <div class="chart-header">
+                        <h3>Reclamações por mil imóveis ativos por bairro</h3>
+                        <p id="nota-grafico-reclamacoes-servico" class="scope-note" data-aviso-ativo="false">
+                          Não filtrado por Serviço (fato_chamado sem vínculo de Serviço).
+                        </p>
+                      </div>
+                      <div class="chart-stage">
+                        <canvas
+                          id="chart-gerencial-reclamacoes-bairro"
+                          role="img"
+                          aria-label="Gráfico de barras horizontais de Reclamações por mil imóveis ativos por bairro"
+                        ></canvas>
+                        <p id="vazio-gerencial-reclamacoes-bairro" class="chart-empty" hidden></p>
+                      </div>
+                      <figcaption class="chart-caption">
+                        Fonte: <code>sql/kpis/06_reclamacoes_por_mil_imoveis.sql</code>. Clique em uma barra para filtrar o Bairro; Imóveis inativos ficam fora do denominador.
+                      </figcaption>
+                    </figure>
+                  </article>
+
+                  <article class="chart-card">
+                    <figure class="chart-figure">
+                      <div class="chart-header">
+                        <h3>Composição do Backlog</h3>
+                        <p id="nota-grafico-backlog-periodo" class="scope-note" data-aviso-ativo="false">
+                          Não recortado por Período (posição fixa na Data de Referência).
+                        </p>
+                      </div>
+                      <div class="chart-stage chart-stage-doughnut">
+                        <canvas
+                          id="chart-gerencial-backlog"
+                          role="img"
+                          aria-label="Gráfico de rosca mostrando a composição do Backlog entre Ordens de Serviço abertas e em andamento"
+                        ></canvas>
+                        <p id="vazio-gerencial-backlog" class="chart-empty" hidden></p>
+                      </div>
+                      <figcaption class="chart-caption">
+                        Fonte: <code>sql/kpis/03_backlog_ordens_servico.sql</code> (posição da última Carga com sucesso).
+                      </figcaption>
+                    </figure>
+                  </article>
+                </div>
+              </section>
             </div>
           </div>
         </section>

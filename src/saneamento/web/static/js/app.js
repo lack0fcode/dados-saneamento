@@ -1,24 +1,9 @@
-"use strict";
+import { formatarDataBr, formatarDecimal, formatarInteiro } from "./formatters.js";
+import { criarControladorGerencial } from "./gerencial.js";
 
 const APP_TITLE_SUFFIX = "Central de Dados de Esgoto e Atendimento";
-const formatadorNumero = new Intl.NumberFormat("pt-BR");
-const formatadorDecimal = new Intl.NumberFormat("pt-BR", {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
 
-function formatarDataBr(isoDate) {
-  if (!isoDate || typeof isoDate !== "string") {
-    return "—";
-  }
-  const partes = isoDate.slice(0, 10).split("-");
-  if (partes.length !== 3) {
-    return isoDate;
-  }
-  return `${partes[2]}/${partes[1]}/${partes[0]}`;
-}
-
-function inicializarAbas() {
+function inicializarAbas(aoAtivarAba) {
   const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
   const panels = new Map();
 
@@ -53,6 +38,10 @@ function inicializarAbas() {
     selecionada.scrollIntoView({ block: "nearest", inline: "nearest" });
     if (moverFoco) {
       selecionada.focus();
+    }
+
+    if (typeof aoAtivarAba === "function" && selecionada.dataset.tab) {
+      aoAtivarAba(selecionada.dataset.tab);
     }
   }
 
@@ -113,13 +102,15 @@ function renderizarStatus(status) {
   if (status.pronto && status.ultima_carga_sucesso) {
     const u = status.ultima_carga_sucesso;
     const dataBr = formatarDataBr(u.data_carga);
-    const rej = formatadorNumero.format(u.total_rejeitados);
-    const rec = formatadorNumero.format(u.total_recebidos);
-    const taxa = u.taxa_rejeicao_pct === null ? "—" : `${formatadorDecimal.format(u.taxa_rejeicao_pct)}%`;
+    const rej = formatarInteiro(u.total_rejeitados);
+    const rec = formatarInteiro(u.total_recebidos);
+    const taxa = u.taxa_rejeicao_pct === null ? "—" : `${formatarDecimal(u.taxa_rejeicao_pct)}%`;
 
     if (status.alerta_ultima_carga_falhou && status.ultima_carga_geral) {
       pill.dataset.estado = "alerta";
-      pillTexto.textContent = `Carga #${u.carga_id} (${dataBr}) · última execução #${status.ultima_carga_geral.carga_id} falhou`;
+      pillTexto.textContent =
+        `Carga #${u.carga_id} (${dataBr}) · ` +
+        `última execução #${status.ultima_carga_geral.carga_id} falhou`;
     } else {
       pill.dataset.estado = "pronto";
       pillTexto.textContent = `Carga #${u.carga_id} · ${dataBr} · ${rej}/${rec} rejeitados (${taxa})`;
@@ -193,25 +184,51 @@ function renderizarFiltros(filtros) {
         : "—";
   }
   if (bairros) {
-    bairros.textContent = `${formatadorNumero.format(filtros.bairros.length)} disponíveis`;
+    bairros.textContent = `${formatarInteiro(filtros.bairros.length)} disponíveis`;
   }
   if (categorias) {
     categorias.textContent = filtros.categorias.join(", ") || "—";
   }
   if (servicos) {
-    servicos.textContent = `${formatadorNumero.format(filtros.servicos.length)} cadastrados`;
+    servicos.textContent = `${formatarInteiro(filtros.servicos.length)} cadastrados`;
   }
   if (fontes) {
-    fontes.textContent = `${formatadorNumero.format(filtros.fontes.length)} integradas`;
+    fontes.textContent = `${formatarInteiro(filtros.fontes.length)} integradas`;
   }
   if (tiposChamado) {
     tiposChamado.textContent = filtros.tipos_chamado.join(", ") || "—";
   }
   if (motivosRejeicao) {
-    motivosRejeicao.textContent = `${formatadorNumero.format(filtros.motivos_rejeicao.length)} canônicos`;
+    motivosRejeicao.textContent = `${formatarInteiro(filtros.motivos_rejeicao.length)} canônicos`;
   }
 
   strip.hidden = false;
+}
+
+let dadosProntos = false;
+let abaAtiva = "gerencial";
+const abasCarregadas = new Set();
+
+const gerencialController = criarControladorGerencial({
+  obterEstadoPronto: () => dadosProntos,
+});
+
+const loadersPorAba = {
+  gerencial: () => gerencialController.carregar(),
+};
+
+async function carregarAbaSeNecessario(abaId) {
+  if (!dadosProntos || abasCarregadas.has(abaId)) {
+    return;
+  }
+  const loader = loadersPorAba[abaId];
+  if (!loader) {
+    return;
+  }
+  const ok = await loader();
+  if (ok) {
+    abasCarregadas.add(abaId);
+  }
 }
 
 async function carregarDados() {
@@ -221,6 +238,8 @@ async function carregarDados() {
     botao.disabled = true;
     botao.setAttribute("aria-busy", "true");
   }
+
+  abasCarregadas.clear();
 
   let statusData;
   let filtrosData;
@@ -242,6 +261,8 @@ async function carregarDados() {
       ]);
     } catch (err) {
       console.error("Falha ao consultar API local:", err);
+      dadosProntos = false;
+      gerencialController.limparParaBaseIndisponivel();
       renderizarStatus({
         pronto: false,
         estado: "erro",
@@ -256,8 +277,16 @@ async function carregarDados() {
       return;
     }
 
+    dadosProntos = Boolean(statusData.pronto && filtrosData.pronto);
     renderizarStatus(statusData);
     renderizarFiltros(filtrosData);
+
+    if (dadosProntos) {
+      gerencialController.atualizarMetadadosFiltros(filtrosData);
+      await carregarAbaSeNecessario(abaAtiva);
+    } else {
+      gerencialController.limparParaBaseIndisponivel();
+    }
   } finally {
     if (botao) {
       botao.disabled = false;
@@ -267,7 +296,10 @@ async function carregarDados() {
 }
 
 document.addEventListener("DOMContentLoaded", () => {
-  inicializarAbas();
+  inicializarAbas((abaId) => {
+    abaAtiva = abaId;
+    void carregarAbaSeNecessario(abaId);
+  });
   atualizarStatusChartJs();
 
   const botao = document.getElementById("btn-atualizar");

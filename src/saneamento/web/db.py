@@ -43,7 +43,7 @@ def open_reader_connection(
         yield conn
 
 
-def _classificar_erro_banco(
+def classificar_erro_banco(
     exc: psycopg.Error,
 ) -> tuple[Literal["nao_inicializado", "banco_indisponivel"], str]:
     if isinstance(
@@ -114,13 +114,13 @@ def _filtros_vazios(estado: EstadoBanco, mensagem: str) -> FiltrosResponse:
     )
 
 
-def _as_int(valor: object) -> int:
+def as_int(valor: object) -> int:
     if isinstance(valor, (int, Decimal)):
         return int(valor)
     return 0
 
 
-def _as_date(valor: object, campo: str) -> date:
+def as_date(valor: object, campo: str) -> date:
     if isinstance(valor, date) and not isinstance(valor, datetime):
         return valor
     raise TypeError(f"Esperada data em {campo}, recebido {type(valor).__name__}")
@@ -149,13 +149,13 @@ def _as_status_carga(valor: object) -> StatusCarga:
     raise ValueError(f"Status de carga inesperado: {texto}")
 
 
-def _as_optional_float(valor: object) -> float | None:
+def as_optional_float(valor: object) -> float | None:
     if isinstance(valor, (int, float, Decimal)):
         return float(valor)
     return None
 
 
-def _buscar_ultima_carga_sucesso(
+def buscar_ultima_carga_sucesso(
     conn: psycopg.Connection[tuple[object, ...]],
 ) -> ResumoCargaSucesso | None:
     row = conn.execute(
@@ -201,15 +201,15 @@ def _buscar_ultima_carga_sucesso(
         taxa_rejeicao_pct,
     ) = row
     return ResumoCargaSucesso(
-        carga_id=_as_int(carga_id),
-        data_carga=_as_date(data_carga, "data_carga"),
+        carga_id=as_int(carga_id),
+        data_carga=as_date(data_carga, "data_carga"),
         iniciada_em=_as_datetime(iniciada_em, "iniciada_em"),
         finalizada_em=_as_optional_datetime(finalizada_em, "finalizada_em"),
         status="sucesso",
-        total_recebidos=_as_int(total_recebidos),
-        total_aceitos=_as_int(total_aceitos),
-        total_rejeitados=_as_int(total_rejeitados),
-        taxa_rejeicao_pct=_as_optional_float(taxa_rejeicao_pct),
+        total_recebidos=as_int(total_recebidos),
+        total_aceitos=as_int(total_aceitos),
+        total_rejeitados=as_int(total_rejeitados),
+        taxa_rejeicao_pct=as_optional_float(taxa_rejeicao_pct),
     )
 
 
@@ -234,8 +234,8 @@ def _buscar_ultima_carga_geral(
         return None
     carga_id, data_carga, iniciada_em, finalizada_em, status, mensagem_erro = row
     return ResumoCargaGeral(
-        carga_id=_as_int(carga_id),
-        data_carga=_as_date(data_carga, "data_carga"),
+        carga_id=as_int(carga_id),
+        data_carga=as_date(data_carga, "data_carga"),
         iniciada_em=_as_datetime(iniciada_em, "iniciada_em"),
         finalizada_em=_as_optional_datetime(finalizada_em, "finalizada_em"),
         status=_as_status_carga(status),
@@ -247,10 +247,10 @@ def obter_status_cargas(settings: WebSettings) -> StatusResponse:
     """Retorna o status consolidado da última carga bem-sucedida e da última execução geral."""
     try:
         with open_reader_connection(settings) as conn:
-            ultima_sucesso = _buscar_ultima_carga_sucesso(conn)
+            ultima_sucesso = buscar_ultima_carga_sucesso(conn)
             ultima_geral = _buscar_ultima_carga_geral(conn)
     except psycopg.Error as exc:
-        estado, mensagem = _classificar_erro_banco(exc)
+        estado, mensagem = classificar_erro_banco(exc)
         return _status_erro(estado, mensagem)
 
     alerta_falha = ultima_geral is not None and ultima_geral.status == "falha"
@@ -282,7 +282,7 @@ def obter_metadados_filtros(settings: WebSettings) -> FiltrosResponse:
     """Retorna metadados disponíveis para os filtros das visões analíticas."""
     try:
         with open_reader_connection(settings) as conn:
-            ultima_sucesso = _buscar_ultima_carga_sucesso(conn)
+            ultima_sucesso = buscar_ultima_carga_sucesso(conn)
             if ultima_sucesso is None:
                 return _filtros_vazios("sem_carga", MENSAGEM_SEM_CARGA)
 
@@ -336,7 +336,7 @@ def obter_metadados_filtros(settings: WebSettings) -> FiltrosResponse:
                 ServicoFiltro(
                     servico_id=str(servico_id),
                     nome=str(nome),
-                    prazo_horas=_as_int(prazo_horas),
+                    prazo_horas=as_int(prazo_horas),
                 )
                 for servico_id, nome, prazo_horas in conn.execute(
                     """
@@ -365,7 +365,7 @@ def obter_metadados_filtros(settings: WebSettings) -> FiltrosResponse:
                 ).fetchall()
             ]
     except psycopg.Error as exc:
-        estado, mensagem = _classificar_erro_banco(exc)
+        estado, mensagem = classificar_erro_banco(exc)
         return _filtros_vazios(estado, mensagem)
 
     return FiltrosResponse(

@@ -62,3 +62,88 @@ class FiltrosResponse(RespostaBase):
     tipos_chamado: list[str]
     fontes: list[str]
     motivos_rejeicao: list[str]
+
+
+class FiltrosGerencialAplicados(BaseModel):
+    data_inicio: date | None = None
+    data_fim: date | None = None
+    bairro: str | None = None
+    categoria: str | None = None
+    servico_id: str | None = None
+
+
+class KpiOsNoPrazo(BaseModel):
+    os_concluidas: int
+    os_no_prazo: int
+    os_fora_prazo: int
+    pct_no_prazo: float | None
+
+
+class KpiTempoMedioAtendimento(BaseModel):
+    os_concluidas: int
+    tempo_medio_horas: float | None
+
+
+class KpiBacklog(BaseModel):
+    data_referencia: date
+    total_backlog: int
+    abertas: int
+    em_andamento: int
+
+
+class KpiReincidencia(BaseModel):
+    os_nao_canceladas: int
+    os_reincidentes: int
+    pct_reincidencia: float | None
+
+
+class KpiReclamacoesPorMilImoveis(BaseModel):
+    reclamacoes: int
+    imoveis_ativos: int
+    imoveis_totais: int
+    reclamacoes_por_mil_imoveis: float | None
+
+
+class GerencialKpis(BaseModel):
+    os_no_prazo: KpiOsNoPrazo
+    tempo_medio_atendimento: KpiTempoMedioAtendimento
+    backlog: KpiBacklog
+    reincidencia: KpiReincidencia
+    reclamacoes_por_mil_imoveis: KpiReclamacoesPorMilImoveis
+
+
+class OsNoPrazoMensalItem(BaseModel):
+    ano_mes: str
+    os_concluidas: int
+    os_no_prazo: int
+    os_fora_prazo: int
+    pct_no_prazo: float | None
+
+
+class TempoMedioServicoItem(BaseModel):
+    servico_id: str
+    servico_nome: str
+    prazo_horas: int
+    os_concluidas: int
+    tempo_medio_horas: float | None
+
+
+class ReclamacoesPorBairroItem(BaseModel):
+    bairro: str
+    reclamacoes: int
+    imoveis_ativos: int
+    imoveis_totais: int
+    reclamacoes_por_mil_imoveis: float | None
+
+
+class GerencialSeries(BaseModel):
+    os_no_prazo_mensal: list[OsNoPrazoMensalItem]
+    tempo_medio_por_servico: list[TempoMedioServicoItem]
+    reclamacoes_por_bairro: list[ReclamacoesPorBairroItem]
+    backlog_composicao: KpiBacklog | None
+
+
+class GerencialResponse(RespostaBase):
+    filtros_aplicados: FiltrosGerencialAplicados
+    kpis: GerencialKpis | None
+    series: GerencialSeries
