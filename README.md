@@ -3,7 +3,9 @@
 > **Aviso importante:** Este é um projeto de portfólio construído exclusivamente com **dados fictícios**, gerados de forma determinística (semente fixa), **sem vínculo com nenhuma concessionária** de saneamento.  
 > A camada local `raw/` em arquivos Parquet representa um **Data Lake simplificado**, adotado para permitir execução local reproduzível sem custo de nuvem.
 
-Central de dados ponta a ponta que integra cadastro de **Imóveis** e **Faturas** (ERP), **Chamados** (CRM), catálogo de **Serviços** e **Ordens de Serviço** (planilha Excel) e precipitação diária (**Open-Meteo**), com camada `raw` imutável em Parquet, transformação e validação em PostgreSQL (schemas `staging`, `dw` e `quality`), controle de acesso LGPD (`pbi_reader`), 11 consultas SQL de conferência dos KPIs e especificação completa para montagem do dashboard no Power BI.
+Central de dados ponta a ponta que integra cadastro de **Imóveis** e **Faturas** (ERP), **Chamados** (CRM), catálogo de **Serviços** e **Ordens de Serviço** (planilha Excel) e precipitação diária (**Open-Meteo**), com camada `raw` imutável em Parquet, transformação e validação em PostgreSQL (schemas `staging`, `dw` e `quality`), controle de acesso LGPD (`pbi_reader`), 11 consultas SQL de conferência dos KPIs, especificação completa para montagem do dashboard no Power BI e **app web local complementar** (`make web`) conectado em modo somente leitura via `pbi_reader`.
+
+> Vocabulário de domínio em [`GLOSSARY.md`](./GLOSSARY.md) e decisões de arquitetura em [`docs/adr/`](./docs/adr/).
 
 ---
 
@@ -20,14 +22,17 @@ flowchart LR
   STG --> REJ["quality: rejeitados e logs"]
   DW --> PBI["Power BI (Import via pbi_reader)"]
   REJ --> PBI
+  DW --> WEB["App web local (FastAPI via pbi_reader)"]
+  REJ --> WEB
 ```
 
 ### Principais decisões técnicas
 
-- **Fontes e gerador reproduzível (`seed = 42`):** gera 12 meses de dados com ~800 **Imóveis** em 12 bairros e ~3.000 **Ordens de Serviço**, com correlação entre chuva, **Reclamações**, vazamentos e entupimentos, além de erros propositais das 4 classes tratadas: `duplicado`, `campo_obrigatorio`, `data_incoerente` e `chave_inexistente`.
-- **Ordem de validação:** `dim_imovel → dim_servico → fato_fatura → fato_chamado → fato_ordem_servico → fato_chuva`. Cada registro inválido gera 1 linha em `quality.rejeitados`, mantendo `recebidos = aceitos + rejeitados` por fonte e no consolidado.
-- **Idempotência da camada `raw`:** cada extração é salva em `raw/<fonte>/data_carga=YYYY-MM-DD/<hash>.parquet` (hash SHA-256 do conteúdo). Reexecuções com o mesmo conteúdo reaproveitam o arquivo sem duplicar; conteúdos novos no mesmo dia criam um novo arquivo sem sobrescrever o anterior.
-- **Fronteira transacional:** a carga completa de `dw` e a gravação de `quality.rejeitados` ocorrem na **mesma transação**. Já `quality.log_cargas` e `quality.log_cargas_fontes` são persistidos em conexão separada, fora da transação principal, para que um rollback registre a falha sem apagar os dados da última carga com `status = sucesso`.
+- **Arquitetura em camadas ([ADR 0001](./docs/adr/0001-arquitetura.md)) e fontes reproduzíveis (`seed = 42`):** gera 12 meses de dados com ~800 **Imóveis** em 12 bairros e ~3.000 **Ordens de Serviço**, com correlação entre chuva, **Reclamações**, vazamentos e entupimentos, além de erros propositais das 4 classes tratadas: `duplicado`, `campo_obrigatorio`, `data_incoerente` e `chave_inexistente`.
+- **Ordem de validação:** `dim_imovel → dim_servico → fato_fatura → fato_chamado → fato_ordem_servico → fato_chuva`. Cada registro inválido gera 1 linha em `quality.rejeitados`, mantendo `recebidos = aceitos + rejeitados` por **Fonte** e no consolidado.
+- **Idempotência da camada `raw` e fronteira transacional ([ADR 0002](./docs/adr/0002-idempotencia-raw-e-transacoes.md)):** cada extração é salva em `raw/<fonte>/data_carga=YYYY-MM-DD/<hash>.parquet` (hash SHA-256 do conteúdo). Reexecuções com o mesmo conteúdo reaproveitam o arquivo sem duplicar; conteúdos novos no mesmo dia criam um novo arquivo sem sobrescrever o anterior. A carga completa de `dw` e a gravação de `quality.rejeitados` ocorrem na **mesma transação**, enquanto `quality.log_cargas` e `quality.log_cargas_fontes` são persistidos em conexão separada para que um rollback registre a falha sem apagar os dados da última **Carga** com `status = sucesso`.
+- **App web local complementar ([ADR 0003](./docs/adr/0003-app-web-complementar.md)):** interface `FastAPI` + `uvicorn` servida em loopback (`127.0.0.1:8000`), 100% Python/`uv` (sem Node.js) e 100% offline (`Chart.js` empacotado localmente), conectada exclusivamente em modo somente leitura via `pbi_reader` (`WebSettings`, sem credencial administrativa, `HMAC_SECRET_KEY` ou acesso a `raw/`/`staging`).
+- **Consultas parametrizadas como fonte única de verdade ([ADR 0004](./docs/adr/0004-consultas-parametrizadas-como-fonte-unica.md)):** o app web executa diretamente os mesmos 11 arquivos de [`sql/kpis/`](./sql/kpis/) validados pelos testes e exibidos na aba **Verificação & Governança**, passando filtros opcionais via `set_config` / `current_setting` dentro da transação somente leitura.
 - **Privacidade e LGPD:**
   - CPF bruto fica restrito à origem e ao `raw/`.
   - Na entrada do `staging`, o CPF é **pseudonimizado com HMAC-SHA256** usando a chave externa `HMAC_SECRET_KEY` (fora do repositório, via `.env`). Pseudonimização **não** é anonimização.
@@ -48,6 +53,8 @@ flowchart LR
 - **Docker** e **Docker Compose** (`docker compose`)
 - **Python 3.11+** e **[`uv`](https://docs.astral.sh/uv/)**
 - **`make`** *(opcional; os comandos equivalentes sem `make` também estão listados abaixo)*
+
+A reprodução local completa — incluindo o app web — exige apenas Docker e `uv`: **não há necessidade de Node.js** nem etapa de build JavaScript, e a interface opera **100% offline** com `Chart.js` empacotado localmente em `src/saneamento/web/static/vendor/chart.umd.min.js`.
 
 ---
 
@@ -95,6 +102,8 @@ uv sync
 | `OPEN_METEO_LATITUDE` | `-23.5505` | Latitude usada no modo `api` |
 | `OPEN_METEO_LONGITUDE` | `-46.6333` | Longitude usada no modo `api` |
 | `OPEN_METEO_TIMEZONE` | `America/Sao_Paulo` | Fuso horário usado no modo `api` |
+| `WEB_HOST` | `127.0.0.1` | Endereço de bind do app web local (loopback por padrão) |
+| `WEB_PORT` | `8000` | Porta HTTP do app web local (`http://127.0.0.1:8000`) |
 
 ---
 
@@ -129,6 +138,40 @@ Para testar a idempotência, basta executar `make run` uma segunda vez: os arqui
 make db-down              # para o container preservando o volume do banco
 docker compose down -v    # para o container e remove os dados locais do banco
 ```
+
+---
+
+## App web local complementar (`make web`)
+
+O app web local é um recurso **complementar** à especificação do Power BI em [`powerbi/especificacao_dashboard.md`](./powerbi/especificacao_dashboard.md) — **não** a substitui. Ele permite que qualquer pessoa em macOS, Linux ou Windows explore os KPIs, inspecione a qualidade das **Cargas** e verifique a conformidade LGPD diretamente contra o PostgreSQL, sem precisar montar o `.pbix`.
+
+```bash
+make web
+```
+
+*Equivalente sem `make` (ex.: Windows/PowerShell ou ambientes sem GNU Make):*
+
+```bash
+docker compose --env-file .env up -d --wait postgres
+uv run python -m saneamento.web
+```
+
+Acesse **`http://127.0.0.1:8000`** no navegador (configurável por `WEB_HOST` e `WEB_PORT` no `.env`).
+
+### Arquitetura, segurança e operação offline
+
+- **Stack enxuta e offline ([ADR 0003](./docs/adr/0003-app-web-complementar.md)):** backend `FastAPI` servido por `uvicorn` com HTML, CSS e JavaScript nativos (sem Node.js e sem CDN externa). Os gráficos usam `Chart.js` empacotado localmente em `src/saneamento/web/static/vendor/chart.umd.min.js`.
+- **Fronteira somente leitura (`pbi_reader`):** a aplicação usa `WebSettings` (sem `POSTGRES_USER`, `POSTGRES_PASSWORD`, `HMAC_SECRET_KEY` ou `RAW_DIR`) e abre todas as conexões com `pbi_reader` em transações `read_only = True`, acessando apenas os schemas `dw` e `quality`.
+- **Fonte única de verdade SQL ([ADR 0004](./docs/adr/0004-consultas-parametrizadas-como-fonte-unica.md)):** cada visão executa exatamente os mesmos arquivos de [`sql/kpis/`](./sql/kpis/), passando filtros opcionais via `set_config` / `current_setting` sem interpolação de strings SQL.
+- **Resiliência a banco vazio ou não inicializado:** se o PostgreSQL estiver indisponível, sem schemas ou sem nenhuma **Carga** com `status = sucesso`, as rotas respondem com HTTP 200 e estado estruturado (`banco_indisponivel`, `nao_inicializado` ou `sem_carga`), exibindo um banner amigável que orienta a executar `make run`, sem vazar credenciais.
+- **Carregamento sob demanda e atualização:** apenas a aba ativa busca seus dados na API (ao abrir a página, só `/api/status`, `/api/filtros` e `/api/gerencial` são consultadas). O botão **"Atualizar dados"** invalida o cache das abas e recarrega o status, os metadados de filtro e a visão ativa após uma nova **Carga**.
+
+### As 4 visões do app web
+
+1. **Gerencial:** KPIs executivos (**OS** no prazo %, tempo médio de atendimento, **Backlog**, **Reincidência** % e **Reclamações** por mil **Imóveis** ativos), gráficos interativos (clique em barras de **Serviço** ou bairro para filtrar) e filtros de **Período**, bairro, categoria e **Serviço**. Respeita as regras de grão do modelo estrela (o **Backlog** não é recortado por **Período** e **Reclamações** não são filtradas por **Serviço**).
+2. **Operacional:** vazamentos e entupimentos por bairro, listagem paginada e pesquisável de **Imóveis** com **Reincidência**, e série diária de **Chamados** (padrão em `reclamação`) vs. precipitação (mm). Compartilha **Período**, bairro e **Serviço** de forma bidirecional com **Gerencial** via URL (mantendo `categoria` exclusiva da **Gerencial** e `tipo_chamado` fora da URL).
+3. **Qualidade:** totalmente **isolada** dos filtros analíticos do `dw` (**Período**, bairro, categoria e **Serviço** não ocultam **Cargas** nem zeram **Registros Rejeitados**). Exibe a taxa de rejeição por **Fonte** e consolidada (com conferência de `recebidos = aceitos + rejeitados`), gráfico por motivo e tabela paginada/pesquisável de **Registros Rejeitados** da última **Carga** com `status = sucesso` (filtráveis por **Fonte** e motivo), alerta de falha pós-sucesso ([ADR 0002](./docs/adr/0002-idempotencia-raw-e-transacoes.md)) e histórico completo de **Cargas**.
+4. **Verificação & Governança:** auditoria LGPD ao vivo executada via catálogo do PostgreSQL como `pbi_reader`, saúde do modelo estrela e das invariantes por **Fonte**, evidência técnica de **Faturas** (`dw.fato_fatura`, mantida fora dos KPIs gerenciais do PRD) e visualizador com cópia das 11 consultas oficiais em `sql/kpis/`.
 
 ---
 
@@ -213,7 +256,8 @@ A suíte de testes usa um banco isolado (`<POSTGRES_DB>_test`, ou `saneamento_te
 - tratamento das 4 classes de erro (`duplicado`, `campo_obrigatorio`, `data_incoerente`, `chave_inexistente`) e invariante `recebidos = aceitos + rejeitados`;
 - rollback transacional em falha preservando `dw`, `quality.rejeitados` e o registro da falha em `quality.log_cargas`;
 - isolamento LGPD do usuário `pbi_reader` (sem acesso a `staging`, `public` ou escrita em `dw`/`quality`);
-- todas as 11 consultas SQL de conferência dos KPIs em [`sql/kpis/`](./sql/kpis/).
+- todas as 11 consultas SQL de conferência dos KPIs em [`sql/kpis/`](./sql/kpis/);
+- app web complementar: resiliência a banco vazio/não inicializado, fronteira `pbi_reader`, paridade 1:1 com `sql/kpis/`, sincronização **Gerencial** ↔ **Operacional**, isolamento de **Qualidade** e validação integrada de todas as rotas e abas.
 
 Para rodar lint e checagem estática de tipos (`ruff` + `mypy`):
 
@@ -225,21 +269,21 @@ make check
 
 ## Conferência dos KPIs via SQL (`sql/kpis/`)
 
-Todas as consultas abaixo podem ser executadas diretamente pelo usuário somente leitura `pbi_reader`, sem precisar ter `psql` instalado na máquina host.
+Todas as consultas abaixo são a **fonte única de verdade** tanto para conferência manual quanto para o app web ([ADR 0004](./docs/adr/0004-consultas-parametrizadas-como-fonte-unica.md)). Sem parâmetros definidos, retornam exatamente o resultado canônico; podem ser executadas diretamente pelo usuário somente leitura `pbi_reader`, sem precisar ter `psql` instalado na máquina host.
 
-| Arquivo | KPI / História | Regra principal | Parâmetro opcional |
+| Arquivo | KPI / História | Regra principal | Parâmetros opcionais (`current_setting`) |
 |---|---|---|---|
-| [`01_os_no_prazo_mensal.sql`](./sql/kpis/01_os_no_prazo_mensal.sql) | KPI 1 / História 1 | OS concluídas no prazo (horas corridas) ÷ OS concluídas por mês | — |
-| [`02_tempo_medio_atendimento_servico.sql`](./sql/kpis/02_tempo_medio_atendimento_servico.sql) | KPI 2 / História 2 | Média de horas corridas entre abertura e conclusão por **Serviço** | — |
-| [`03_backlog_ordens_servico.sql`](./sql/kpis/03_backlog_ordens_servico.sql) | KPI 3 | OS `aberta` ou `em_andamento` até a data de referência | `saneamento.data_referencia` (`'YYYY-MM-DD'`; padrão: `data_carga` da última carga `sucesso` ou `CURRENT_DATE`) |
-| [`04_reincidencia.sql`](./sql/kpis/04_reincidencia.sql) | KPI 4 | OS não canceladas com outra do mesmo **Serviço** e **Imóvel** nos 30 dias anteriores | — |
-| [`05_imoveis_reincidencia.sql`](./sql/kpis/05_imoveis_reincidencia.sql) | História 4 | Listagem de **Imóveis** com **Reincidência** (exclui `cancelada`) | — |
-| [`06_reclamacoes_por_mil_imoveis.sql`](./sql/kpis/06_reclamacoes_por_mil_imoveis.sql) | KPI 5 | **Reclamações** ÷ **Imóveis** ativos × 1.000 por bairro | — |
-| [`07_taxa_rejeicao.sql`](./sql/kpis/07_taxa_rejeicao.sql) | KPI 6 | Rejeitados ÷ recebidos por fonte e no consolidado (última carga `sucesso`) | — |
-| [`08_vazamentos_entupimentos_bairro.sql`](./sql/kpis/08_vazamentos_entupimentos_bairro.sql) | História 3 | Vazamentos e entupimentos por bairro (exclui `cancelada`) | — |
-| [`09_chamados_vs_chuva.sql`](./sql/kpis/09_chamados_vs_chuva.sql) | História 5 | Série diária de **Chamados** vs precipitação (mm) | `saneamento.tipo_chamado` (`'reclamação'`, `'solicitação'`, `'informação'` ou `'todos'`; padrão `'reclamação'`) |
-| [`10_rejeitados_ultima_carga_sucesso.sql`](./sql/kpis/10_rejeitados_ultima_carga_sucesso.sql) | História 6 | Registros rejeitados e motivos da última carga com `status = sucesso` | — |
-| [`11_historico_cargas.sql`](./sql/kpis/11_historico_cargas.sql) | História 7 | Histórico completo de cargas (incluindo sucessos e falhas) | — |
+| [`01_os_no_prazo_mensal.sql`](./sql/kpis/01_os_no_prazo_mensal.sql) | KPI 1 / História 1 | **OS** concluídas no prazo (horas corridas) ÷ **OS** concluídas por mês | `saneamento.data_inicio`, `saneamento.data_fim`, `saneamento.bairro`, `saneamento.categoria`, `saneamento.servico_id` |
+| [`02_tempo_medio_atendimento_servico.sql`](./sql/kpis/02_tempo_medio_atendimento_servico.sql) | KPI 2 / História 2 | Média de horas corridas entre abertura e conclusão por **Serviço** | `saneamento.data_inicio`, `saneamento.data_fim`, `saneamento.bairro`, `saneamento.categoria`, `saneamento.servico_id`, `saneamento.incluir_consolidado` |
+| [`03_backlog_ordens_servico.sql`](./sql/kpis/03_backlog_ordens_servico.sql) | KPI 3 | **OS** `aberta` ou `em_andamento` até a **Data de Referência** | `saneamento.data_referencia` (`'YYYY-MM-DD'`; padrão: `data_carga` da última **Carga** `sucesso` ou `CURRENT_DATE`), `saneamento.bairro`, `saneamento.categoria`, `saneamento.servico_id` |
+| [`04_reincidencia.sql`](./sql/kpis/04_reincidencia.sql) | KPI 4 | **OS** não canceladas com outra do mesmo **Serviço** e **Imóvel** nos 30 dias anteriores | `saneamento.data_inicio`, `saneamento.data_fim`, `saneamento.bairro`, `saneamento.categoria`, `saneamento.servico_id` |
+| [`05_imoveis_reincidencia.sql`](./sql/kpis/05_imoveis_reincidencia.sql) | História 4 | Listagem de **Imóveis** com **Reincidência** (exclui `cancelada`) | `saneamento.data_inicio`, `saneamento.data_fim`, `saneamento.bairro`, `saneamento.categoria`, `saneamento.servico_id` |
+| [`06_reclamacoes_por_mil_imoveis.sql`](./sql/kpis/06_reclamacoes_por_mil_imoveis.sql) | KPI 5 | **Reclamações** ÷ **Imóveis** ativos × 1.000 por bairro | `saneamento.data_inicio`, `saneamento.data_fim`, `saneamento.bairro`, `saneamento.categoria` |
+| [`07_taxa_rejeicao.sql`](./sql/kpis/07_taxa_rejeicao.sql) | KPI 6 | **Registros Rejeitados** ÷ recebidos por **Fonte** e no consolidado (última **Carga** `sucesso`) | `saneamento.fonte` |
+| [`08_vazamentos_entupimentos_bairro.sql`](./sql/kpis/08_vazamentos_entupimentos_bairro.sql) | História 3 | Vazamentos e entupimentos por bairro (exclui `cancelada`) | `saneamento.data_inicio`, `saneamento.data_fim`, `saneamento.bairro`, `saneamento.categoria` |
+| [`09_chamados_vs_chuva.sql`](./sql/kpis/09_chamados_vs_chuva.sql) | História 5 | Série diária de **Chamados** vs precipitação (mm) | `saneamento.tipo_chamado` (`'reclamação'`, `'solicitação'`, `'informação'` ou `'todos'`; padrão `'reclamação'`), `saneamento.data_inicio`, `saneamento.data_fim`, `saneamento.bairro`, `saneamento.categoria` |
+| [`10_rejeitados_ultima_carga_sucesso.sql`](./sql/kpis/10_rejeitados_ultima_carga_sucesso.sql) | História 6 | **Registros Rejeitados** e motivos da última **Carga** com `status = sucesso` | `saneamento.fonte`, `saneamento.motivo` |
+| [`11_historico_cargas.sql`](./sql/kpis/11_historico_cargas.sql) | História 7 | Histórico completo de **Cargas** (incluindo sucessos e falhas) | `saneamento.fonte` |
 
 ### Executar uma consulta específica como `pbi_reader`
 
@@ -315,12 +359,15 @@ O projeto entrega a especificação completa para montagem do arquivo `.pbix` em
 ```text
 dados-saneamento/
 ├── .env.example                 # Template de variáveis de ambiente
-├── Makefile                     # Atalhos: db-up, db-down, run, test, check
+├── GLOSSARY.md                  # Vocabulário canônico do domínio
+├── Makefile                     # Atalhos: db-up, db-down, run, web, test, check
 ├── docker-compose.yml           # PostgreSQL 16 local (porta 5433)
 ├── pyproject.toml               # Dependências e configuração ruff/mypy/pytest
 ├── data/
 │   └── fixtures/
 │       └── open_meteo_chuva.json # Fixture offline da API Open-Meteo
+├── docs/
+│   └── adr/                     # Decisões arquiteturais (ADR 0001..0004)
 ├── powerbi/
 │   └── especificacao_dashboard.md # Modelo estrela, DAX e layout das 3 páginas
 ├── scripts/
@@ -331,15 +378,26 @@ dados-saneamento/
 │   ├── 001_schema.sql           # Schemas staging, dw e quality
 │   ├── 002..007_transform_*.sql # Transformações SQL por entidade
 │   └── kpis/
-│       └── 01..11_*.sql         # Consultas SQL de conferência dos KPIs e visões
+│       └── 01..11_*.sql         # Consultas SQL parametrizadas (fonte única)
 ├── src/saneamento/
 │   ├── __main__.py              # Ponto de entrada (python -m saneamento)
 │   ├── chuva.py                 # Cliente Open-Meteo e leitura de fixture offline
-│   ├── config.py                # Carregamento tipado do .env
+│   ├── config.py                # Carregamento tipado do .env (Settings e WebSettings)
 │   ├── crypto.py                # Pseudonimização HMAC-SHA256 de CPF
 │   ├── generator.py             # Gerador determinístico de dados fictícios
 │   ├── pipeline.py              # Orquestração raw -> staging -> dw/quality
 │   ├── raw.py                   # Escrita Parquet imutável endereçada por hash
-│   └── security.py              # Provisionamento LGPD do usuário pbi_reader
+│   ├── security.py              # Provisionamento LGPD do usuário pbi_reader
+│   └── web/                     # App web complementar (FastAPI, pbi_reader)
+│       ├── __main__.py          # Ponto de entrada (python -m saneamento.web)
+│       ├── app.py               # Rotas FastAPI e arquivos estáticos
+│       ├── db.py                # Conexão somente leitura e metadados de filtros
+│       ├── kpi_runner.py        # Execução parametrizada de sql/kpis/ via set_config
+│       ├── gerencial.py         # Serviço da visão Gerencial
+│       ├── operacional.py       # Serviço da visão Operacional
+│       ├── qualidade.py         # Serviço da visão Qualidade
+│       ├── governanca.py        # Serviço da visão Verificação & Governança
+│       ├── schemas.py           # Contratos Pydantic das respostas da API
+│       └── static/              # HTML, CSS, módulos JS e vendor/chart.umd.min.js offline
 └── tests/                       # Suíte de testes automatizados (pytest)
 ```
