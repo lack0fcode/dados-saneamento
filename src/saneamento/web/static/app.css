@@ -365,6 +365,17 @@
 
   .tabpanels-stack > [role="tabpanel"] {
     grid-area: 1 / 1;
+    min-inline-size: 0;
+  }
+
+  .tabpanels-stack > [role="tabpanel"][hidden] {
+    pointer-events: none;
+    align-self: start;
+  }
+
+  .tabpanels-stack > [role="tabpanel"]:not([hidden]) {
+    position: relative;
+    z-index: 1;
   }
 
   .panel-body {

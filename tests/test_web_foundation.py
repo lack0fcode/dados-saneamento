@@ -343,6 +343,26 @@ def test_index_and_static_assets_are_100_percent_offline() -> None:
     assert css_resp.status_code == 200
     assert "@layer" in css_resp.text
 
+    hidden_panel_match = re.search(
+        r'\.tabpanels-stack\s*>\s*\[role="tabpanel"\]\[hidden\]\s*\{([^}]*)\}',
+        css_resp.text,
+    )
+    assert hidden_panel_match is not None
+    hidden_panel_block = hidden_panel_match.group(1)
+    assert "pointer-events: none" in hidden_panel_block
+    assert "align-self: start" in hidden_panel_block
+    assert "display: none" not in hidden_panel_block
+    assert "visibility: hidden" not in hidden_panel_block
+
+    active_panel_match = re.search(
+        r'\.tabpanels-stack\s*>\s*\[role="tabpanel"\]:not\(\[hidden\]\)\s*\{([^}]*)\}',
+        css_resp.text,
+    )
+    assert active_panel_match is not None
+    active_panel_block = active_panel_match.group(1)
+    assert "position: relative" in active_panel_block
+    assert "z-index: 1" in active_panel_block
+
     for modulo in (
         "app.js",
         "gerencial.js",
