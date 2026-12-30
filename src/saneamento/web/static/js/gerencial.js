@@ -25,8 +25,6 @@ const CORES = {
   backlogAberta: "#c47d0e",
   backlogAndamento: "#0b6e75",
   grid: "#e3eaef",
-  texto: "#13222e",
-  textoSuave: "#465b6b",
 };
 
 function definirOpcoesSelect(select, opcoes, valorAtual, rotuloPadrao) {
@@ -75,7 +73,7 @@ function alternarEstadoVazio(canvasId, vazioId, semDados, mensagem) {
   }
 }
 
-export function criarControladorGerencial({ obterEstadoPronto }) {
+export function criarControladorGerencial({ obterEstadoPronto, aoCarregarComSucesso }) {
   const graficos = new Map();
   const filtrosIniciais = lerFiltrosCompartilhadosUrl();
   let estadoFiltros = {
@@ -85,7 +83,6 @@ export function criarControladorGerencial({ obterEstadoPronto }) {
     categoria: "",
     servico_id: filtrosIniciais.servico_id,
   };
-  let filtrosAplicadosNaUi = false;
   let sequenciaRequisicao = 0;
 
   function obterElementosFiltro() {
@@ -260,42 +257,65 @@ export function criarControladorGerencial({ obterEstadoPronto }) {
     );
   }
 
+  function validarPeriodo(filtros) {
+    if (filtros.data_inicio && filtros.data_fim && filtros.data_inicio > filtros.data_fim) {
+      return "A data inicial deve ser menor ou igual à data final.";
+    }
+    return null;
+  }
+
+  function aplicarFiltrosAtuais(candidatos) {
+    const erroPeriodo = validarPeriodo(candidatos);
+    if (erroPeriodo) {
+      exibirErroValidacao(erroPeriodo);
+      return false;
+    }
+    limparErroValidacao();
+    estadoFiltros = candidatos;
+    sincronizarFormularioComEstado();
+    sincronizarFiltrosCompartilhadosUrl(estadoFiltros);
+    atualizarAvisosEscopo(estadoFiltros);
+    if (obterEstadoPronto()) {
+      void carregar();
+    }
+    return true;
+  }
+
   function aplicarFiltroViaBarra(campo, valor) {
-    const els = obterElementosFiltro();
-    const mapa = {
-      servico_id: els.servico,
-      bairro: els.bairro,
-    };
-    const input = mapa[campo];
-    if (!input) {
+    if (campo !== "servico_id" && campo !== "bairro") {
       return;
     }
     const proximo = estadoFiltros[campo] === valor ? "" : valor;
-    input.value = proximo;
-    estadoFiltros = lerFiltrosDoFormulario();
-    limparErroValidacao();
-    sincronizarFiltrosCompartilhadosUrl(estadoFiltros);
-    atualizarAvisosEscopo(estadoFiltros);
-    void carregar();
+    aplicarFiltrosAtuais({ ...estadoFiltros, [campo]: proximo });
+  }
+
+  function prepararCanvasGrafico(chave, canvasId, vazioId, semDados, mensagemVazio) {
+    const ChartCtor = window.Chart;
+    destruirGrafico(graficos, chave);
+    if (semDados) {
+      alternarEstadoVazio(canvasId, vazioId, true, mensagemVazio);
+      return null;
+    }
+    alternarEstadoVazio(canvasId, vazioId, false);
+    const canvas = document.getElementById(canvasId);
+    if (!canvas || typeof ChartCtor !== "function") {
+      return null;
+    }
+    return { ChartCtor, canvas };
   }
 
   function renderizarGraficoOsPrazo(serie) {
-    const ChartCtor = window.Chart;
-    destruirGrafico(graficos, "os-prazo");
-    if (!serie || serie.length === 0) {
-      alternarEstadoVazio(
-        "chart-gerencial-os-prazo",
-        "vazio-gerencial-os-prazo",
-        true,
-        "Nenhuma Ordem de Serviço concluída para os filtros aplicados.",
-      );
+    const ctxGrafico = prepararCanvasGrafico(
+      "os-prazo",
+      "chart-gerencial-os-prazo",
+      "vazio-gerencial-os-prazo",
+      !serie || serie.length === 0,
+      "Nenhuma Ordem de Serviço concluída para os filtros aplicados.",
+    );
+    if (!ctxGrafico) {
       return;
     }
-    alternarEstadoVazio("chart-gerencial-os-prazo", "vazio-gerencial-os-prazo", false);
-    const canvas = document.getElementById("chart-gerencial-os-prazo");
-    if (!canvas || typeof ChartCtor !== "function") {
-      return;
-    }
+    const { ChartCtor, canvas } = ctxGrafico;
 
     const chart = new ChartCtor(canvas, {
       data: {
@@ -379,26 +399,17 @@ export function criarControladorGerencial({ obterEstadoPronto }) {
   }
 
   function renderizarGraficoTempoServico(serie) {
-    const ChartCtor = window.Chart;
-    destruirGrafico(graficos, "tempo-servico");
-    if (!serie || serie.length === 0) {
-      alternarEstadoVazio(
-        "chart-gerencial-tempo-servico",
-        "vazio-gerencial-tempo-servico",
-        true,
-        "Nenhum Serviço encontrado para os filtros aplicados.",
-      );
-      return;
-    }
-    alternarEstadoVazio(
+    const ctxGrafico = prepararCanvasGrafico(
+      "tempo-servico",
       "chart-gerencial-tempo-servico",
       "vazio-gerencial-tempo-servico",
-      false,
+      !serie || serie.length === 0,
+      "Nenhum Serviço encontrado para os filtros aplicados.",
     );
-    const canvas = document.getElementById("chart-gerencial-tempo-servico");
-    if (!canvas || typeof ChartCtor !== "function") {
+    if (!ctxGrafico) {
       return;
     }
+    const { ChartCtor, canvas } = ctxGrafico;
 
     const chart = new ChartCtor(canvas, {
       type: "bar",
@@ -462,26 +473,17 @@ export function criarControladorGerencial({ obterEstadoPronto }) {
   }
 
   function renderizarGraficoReclamacoesBairro(serie) {
-    const ChartCtor = window.Chart;
-    destruirGrafico(graficos, "reclamacoes-bairro");
-    if (!serie || serie.length === 0) {
-      alternarEstadoVazio(
-        "chart-gerencial-reclamacoes-bairro",
-        "vazio-gerencial-reclamacoes-bairro",
-        true,
-        "Nenhum bairro encontrado para os filtros aplicados.",
-      );
-      return;
-    }
-    alternarEstadoVazio(
+    const ctxGrafico = prepararCanvasGrafico(
+      "reclamacoes-bairro",
       "chart-gerencial-reclamacoes-bairro",
       "vazio-gerencial-reclamacoes-bairro",
-      false,
+      !serie || serie.length === 0,
+      "Nenhum bairro encontrado para os filtros aplicados.",
     );
-    const canvas = document.getElementById("chart-gerencial-reclamacoes-bairro");
-    if (!canvas || typeof ChartCtor !== "function") {
+    if (!ctxGrafico) {
       return;
     }
+    const { ChartCtor, canvas } = ctxGrafico;
 
     const chart = new ChartCtor(canvas, {
       type: "bar",
@@ -545,22 +547,17 @@ export function criarControladorGerencial({ obterEstadoPronto }) {
   }
 
   function renderizarGraficoBacklog(backlog) {
-    const ChartCtor = window.Chart;
-    destruirGrafico(graficos, "backlog");
-    if (!backlog || backlog.total_backlog === 0) {
-      alternarEstadoVazio(
-        "chart-gerencial-backlog",
-        "vazio-gerencial-backlog",
-        true,
-        "Backlog zerado para os filtros aplicados.",
-      );
+    const ctxGrafico = prepararCanvasGrafico(
+      "backlog",
+      "chart-gerencial-backlog",
+      "vazio-gerencial-backlog",
+      !backlog || backlog.total_backlog === 0,
+      "Backlog zerado para os filtros aplicados.",
+    );
+    if (!ctxGrafico) {
       return;
     }
-    alternarEstadoVazio("chart-gerencial-backlog", "vazio-gerencial-backlog", false);
-    const canvas = document.getElementById("chart-gerencial-backlog");
-    if (!canvas || typeof ChartCtor !== "function") {
-      return;
-    }
+    const { ChartCtor, canvas } = ctxGrafico;
 
     const total = backlog.total_backlog;
     const chart = new ChartCtor(canvas, {
@@ -602,22 +599,7 @@ export function criarControladorGerencial({ obterEstadoPronto }) {
     if (els.form) {
       els.form.addEventListener("submit", (event) => {
         event.preventDefault();
-        const candidatos = lerFiltrosDoFormulario();
-        if (
-          candidatos.data_inicio &&
-          candidatos.data_fim &&
-          candidatos.data_inicio > candidatos.data_fim
-        ) {
-          exibirErroValidacao("A data inicial deve ser menor ou igual à data final.");
-          return;
-        }
-        limparErroValidacao();
-        estadoFiltros = candidatos;
-        sincronizarFiltrosCompartilhadosUrl(estadoFiltros);
-        atualizarAvisosEscopo(estadoFiltros);
-        if (obterEstadoPronto()) {
-          void carregar();
-        }
+        aplicarFiltrosAtuais(lerFiltrosDoFormulario());
       });
     }
 
@@ -629,20 +611,13 @@ export function criarControladorGerencial({ obterEstadoPronto }) {
 
     if (els.btnLimpar) {
       els.btnLimpar.addEventListener("click", () => {
-        estadoFiltros = {
+        aplicarFiltrosAtuais({
           data_inicio: "",
           data_fim: "",
           bairro: "",
           categoria: "",
           servico_id: "",
-        };
-        sincronizarFormularioComEstado();
-        limparErroValidacao();
-        sincronizarFiltrosCompartilhadosUrl(estadoFiltros);
-        atualizarAvisosEscopo(estadoFiltros);
-        if (obterEstadoPronto()) {
-          void carregar();
-        }
+        });
       });
     }
   }
@@ -701,10 +676,8 @@ export function criarControladorGerencial({ obterEstadoPronto }) {
       categoria: els.categoria?.value ?? estadoFiltros.categoria,
       servico_id: els.servico?.value ?? estadoFiltros.servico_id,
     };
-    if (!filtrosAplicadosNaUi) {
-      sincronizarFormularioComEstado();
-      filtrosAplicadosNaUi = true;
-    }
+    sincronizarFormularioComEstado();
+    sincronizarFiltrosCompartilhadosUrl(estadoFiltros);
     atualizarAvisosEscopo(estadoFiltros);
   }
 
@@ -721,6 +694,12 @@ export function criarControladorGerencial({ obterEstadoPronto }) {
   async function carregar() {
     if (!obterEstadoPronto()) {
       limparParaBaseIndisponivel();
+      return false;
+    }
+
+    const erroPeriodo = validarPeriodo(estadoFiltros);
+    if (erroPeriodo) {
+      exibirErroValidacao(erroPeriodo);
       return false;
     }
 
@@ -779,6 +758,7 @@ export function criarControladorGerencial({ obterEstadoPronto }) {
     renderizarGraficoTempoServico(dados.series?.tempo_medio_por_servico || []);
     renderizarGraficoReclamacoesBairro(dados.series?.reclamacoes_por_bairro || []);
     renderizarGraficoBacklog(dados.series?.backlog_composicao || null);
+    aoCarregarComSucesso?.();
     return true;
   }
 

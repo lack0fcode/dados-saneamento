@@ -30,39 +30,6 @@ from saneamento.web.schemas import (
     TempoMedioServicoItem,
 )
 
-# Agregação exata do tempo médio global sobre as mesmas variáveis saneamento.* da transação,
-# evitando erro de arredondamento ao ponderar médias já arredondadas por Serviço.
-_SQL_TEMPO_MEDIO_GLOBAL = """
-WITH params AS (
-    SELECT
-        NULLIF(current_setting('saneamento.data_inicio', true), '')::date AS data_inicio,
-        NULLIF(current_setting('saneamento.data_fim', true), '')::date AS data_fim,
-        NULLIF(current_setting('saneamento.bairro', true), '') AS bairro,
-        NULLIF(current_setting('saneamento.categoria', true), '') AS categoria,
-        NULLIF(current_setting('saneamento.servico_id', true), '') AS servico_id
-)
-SELECT
-    COUNT(os.ordem_servico_sk)::integer AS os_concluidas,
-    ROUND(
-        AVG(EXTRACT(EPOCH FROM (os.data_conclusao - os.data_abertura)) / 3600.0)::numeric,
-        2
-    ) AS tempo_medio_horas
-FROM params AS p
-CROSS JOIN dw.fato_ordem_servico AS os
-JOIN dw.dim_imovel AS i
-    ON i.imovel_sk = os.imovel_sk
-JOIN dw.dim_servico AS s
-    ON s.servico_sk = os.servico_sk
-JOIN dw.dim_data AS d
-    ON d.data_sk = os.data_conclusao_sk
-WHERE os.status = 'concluida'
-  AND (p.data_inicio IS NULL OR d.data >= p.data_inicio)
-  AND (p.data_fim IS NULL OR d.data <= p.data_fim)
-  AND (p.bairro IS NULL OR i.bairro = p.bairro)
-  AND (p.categoria IS NULL OR i.categoria = p.categoria)
-  AND (p.servico_id IS NULL OR s.servico_id = p.servico_id);
-"""
-
 
 def _arredondar_taxa(numerador: int, denominador: int, fator: int) -> float | None:
     if denominador <= 0:
@@ -114,13 +81,13 @@ def obter_dados_gerencial(
                 "saneamento.bairro": filtros.bairro,
                 "saneamento.categoria": filtros.categoria,
                 "saneamento.servico_id": filtros.servico_id,
+                "saneamento.incluir_consolidado": "true",
             }
 
             with conn.transaction():
                 configurar_parametros_kpi(conn, parametros)
                 rows_01 = executar_sql_kpi(conn, "01_os_no_prazo_mensal.sql")
                 rows_02 = executar_sql_kpi(conn, "02_tempo_medio_atendimento_servico.sql")
-                tma_global_row = conn.execute(_SQL_TEMPO_MEDIO_GLOBAL).fetchone()
                 rows_03 = executar_sql_kpi(conn, "03_backlog_ordens_servico.sql")
                 rows_04 = executar_sql_kpi(conn, "04_reincidencia.sql")
                 rows_06 = executar_sql_kpi(conn, "06_reclamacoes_por_mil_imoveis.sql")
@@ -148,6 +115,9 @@ def obter_dados_gerencial(
         pct_no_prazo=_arredondar_taxa(total_no_prazo, total_concluidas, 100),
     )
 
+    rows_02_servicos = [row for row in rows_02 if str(row[0]) != "consolidado"]
+    tma_global_row = next((row for row in rows_02 if str(row[0]) == "consolidado"), None)
+
     tempo_medio_por_servico = [
         TempoMedioServicoItem(
             servico_id=str(row[0]),
@@ -156,11 +126,11 @@ def obter_dados_gerencial(
             os_concluidas=as_int(row[3]),
             tempo_medio_horas=as_optional_float(row[4]),
         )
-        for row in rows_02
+        for row in rows_02_servicos
     ]
     kpi_tma = KpiTempoMedioAtendimento(
-        os_concluidas=0 if tma_global_row is None else as_int(tma_global_row[0]),
-        tempo_medio_horas=None if tma_global_row is None else as_optional_float(tma_global_row[1]),
+        os_concluidas=0 if tma_global_row is None else as_int(tma_global_row[3]),
+        tempo_medio_horas=None if tma_global_row is None else as_optional_float(tma_global_row[4]),
     )
 
     if rows_03:

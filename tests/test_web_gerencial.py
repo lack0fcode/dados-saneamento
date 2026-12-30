@@ -377,6 +377,7 @@ def _executar_modulo_gerencial(
     status_payload: dict[str, object],
     filtros_payload: dict[str, object],
     gerencial_respostas: dict[str, dict[str, object]],
+    initial_search: str = "",
 ) -> dict[str, object]:
     node = shutil.which("node")
     if node is None:
@@ -389,7 +390,8 @@ def _executar_modulo_gerencial(
     harness = """
 import { pathToFileURL } from "node:url";
 
-const [jsPath, idsJson, statusJson, filtrosJson, gerencialMapJson] = process.argv.slice(1);
+const [jsPath, idsJson, statusJson, filtrosJson, gerencialMapJson, initialSearch] =
+  process.argv.slice(1);
 const ids = JSON.parse(idsJson);
 const statusData = JSON.parse(statusJson);
 const filtrosData = JSON.parse(filtrosJson);
@@ -466,7 +468,7 @@ FakeChart.version = "4.4.7";
 
 const windowObj = {
   Chart: FakeChart,
-  location: { pathname: "/", search: "", hash: "" },
+  location: { pathname: "/", search: initialSearch || "", hash: "" },
   history: {
     replaceState(_state, _title, url) {
       replaceStateCalls.push(url);
@@ -515,6 +517,8 @@ await flush();
 
 const inicial = {
   gerencialFetches: fetchUrls.filter((u) => u.includes("/api/gerencial")).length,
+  urlAtual: windowObj.location.search,
+  erroFiltrosHidden: elements["gerencial-erro-filtros"]?.hidden ?? true,
   conteudoHidden: elements["gerencial-conteudo"]?.hidden ?? null,
   kpiPrazo: elements["kpi-os-prazo-valor"]?.textContent ?? "",
   kpiTma: elements["kpi-tma-valor"]?.textContent ?? "",
@@ -527,12 +531,13 @@ const inicial = {
   notaRecAtiva: elements["nota-reclamacoes-servico"]?.dataset.avisoAtivo ?? "",
 };
 
-// Simula filtros pela barra (somente se pronto)
+// Simula filtros pela barra (somente se pronto e sem search inicial)
 let aposFiltro = null;
+let aposFiltroSulZero = null;
 let aposCliqueBarra = null;
 let aposRecarga = null;
 
-if (statusData.pronto && elements["form-filtros-gerencial"]) {
+if (statusData.pronto && !initialSearch && elements["form-filtros-gerencial"]) {
   elements["filtro-gerencial-inicio"].value = "2026-01-01";
   elements["filtro-gerencial-fim"].value = "2026-03-31";
   elements["filtro-gerencial-bairro"].value = "Centro";
@@ -569,6 +574,18 @@ if (statusData.pronto && elements["form-filtros-gerencial"]) {
     bairroSelecionado: elements["filtro-gerencial-bairro"]?.value ?? "",
   };
 
+  // Filtro explícito para bairro Sul (imoveis_ativos = 0 -> '—')
+  elements["filtro-gerencial-inicio"].value = "";
+  elements["filtro-gerencial-fim"].value = "";
+  elements["filtro-gerencial-bairro"].value = "Sul";
+  elements["filtro-gerencial-categoria"].value = "residencial";
+  elements["filtro-gerencial-servico"].value = "";
+  await elements["form-filtros-gerencial"].dispatch("submit");
+  await flush();
+  aposFiltroSulZero = {
+    kpiRec: elements["kpi-reclamacoes-valor"]?.textContent ?? "",
+  };
+
   // Troca de aba e retorno não refaz fetch de /api/gerencial
   const fetchesAntesTroca = fetchUrls.filter((u) => u.includes("/api/gerencial")).length;
   await elements["tab-operacional"].dispatch("click");
@@ -593,6 +610,7 @@ process.stdout.write(JSON.stringify({
   replaceStateCalls,
   inicial,
   aposFiltro,
+  aposFiltroSulZero,
   aposCliqueBarra,
   aposRecarga,
 }));
@@ -608,6 +626,7 @@ process.stdout.write(JSON.stringify({
             json.dumps(status_payload),
             json.dumps(filtros_payload),
             json.dumps(gerencial_respostas),
+            initial_search,
         ],
         capture_output=True,
         text=True,
@@ -644,9 +663,13 @@ def test_frontend_gerencial_module_renders_real_payloads_and_syncs_url(
     filtros_data = client.get("/api/filtros").json()
     gerencial_base = client.get("/api/gerencial").json()
     gerencial_sul_zero = client.get("/api/gerencial?bairro=Sul&categoria=residencial").json()
-    gerencial_filtrado = client.get(
+    gerencial_5_filtros = client.get(
         "/api/gerencial?data_inicio=2026-01-01&data_fim=2026-03-31"
         "&bairro=Centro&categoria=residencial&servico_id=SRV-001"
+    ).json()
+    gerencial_4_filtros = client.get(
+        "/api/gerencial?data_inicio=2026-01-01&data_fim=2026-03-31"
+        "&bairro=Centro&categoria=residencial"
     ).json()
 
     chave_5_filtros = (
@@ -658,9 +681,10 @@ def test_frontend_gerencial_module_renders_real_payloads_and_syncs_url(
         filtros_data,
         {
             "default": gerencial_base,
-            chave_5_filtros: gerencial_sul_zero,
+            "bairro=Sul&categoria=residencial": gerencial_sul_zero,
+            chave_5_filtros: gerencial_5_filtros,
             "data_inicio=2026-01-01&data_fim=2026-03-31&bairro=Centro&categoria=residencial": (
-                gerencial_filtrado
+                gerencial_4_filtros
             ),
         },
     )
@@ -690,7 +714,7 @@ def test_frontend_gerencial_module_renders_real_payloads_and_syncs_url(
     assert "bairro=Centro" in url_atual
     assert "servico_id=SRV-001" in url_atual
     assert "categoria=" not in url_atual
-    assert apos_filtro["kpiRec"] == "—"
+    assert apos_filtro["kpiRec"] == "3.000,00"
     assert apos_filtro["notaBacklogAtiva"] == "true"
     assert apos_filtro["notaRecAtiva"] == "true"
 
@@ -700,7 +724,36 @@ def test_frontend_gerencial_module_renders_real_payloads_and_syncs_url(
     assert apos_clique["servicoSelecionado"] == ""
     assert apos_clique["bairroSelecionado"] == ""
 
+    apos_sul_zero = pop_res["aposFiltroSulZero"]
+    assert isinstance(apos_sul_zero, dict)
+    assert apos_sul_zero["kpiRec"] == "—"
+
     apos_recarga = pop_res["aposRecarga"]
     assert isinstance(apos_recarga, dict)
     assert apos_recarga["fetchesAposTroca"] == apos_recarga["fetchesAntesTroca"]
     assert apos_recarga["fetchesAposAtualizar"] == apos_recarga["fetchesAposTroca"] + 1
+
+    # 3) Datas invertidas na URL: exibe erro de validação sem disparar /api/gerencial
+    inv_res = _executar_modulo_gerencial(
+        status_data,
+        filtros_data,
+        {"default": gerencial_base},
+        initial_search="?data_inicio=2026-03-01&data_fim=2026-02-01",
+    )
+    assert inv_res["consoleErrors"] == []
+    inv_inicial = inv_res["inicial"]
+    assert isinstance(inv_inicial, dict)
+    assert inv_inicial["gerencialFetches"] == 0
+    assert inv_inicial["erroFiltrosHidden"] is False
+
+    # 4) Bairro inexistente na URL é limpo via history.replaceState após carregar metadados
+    stale_res = _executar_modulo_gerencial(
+        status_data,
+        filtros_data,
+        {"default": gerencial_base},
+        initial_search="?bairro=Inexistente",
+    )
+    assert stale_res["consoleErrors"] == []
+    stale_inicial = stale_res["inicial"]
+    assert isinstance(stale_inicial, dict)
+    assert "bairro=" not in str(stale_inicial["urlAtual"])

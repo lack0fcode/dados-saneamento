@@ -29,32 +29,24 @@ const ROTULOS_CATEGORIA = {
   publico: "Público",
 };
 
+function ehNumeroValido(valor) {
+  return valor !== null && valor !== undefined && !Number.isNaN(Number(valor));
+}
+
 export function formatarInteiro(valor) {
-  if (valor === null || valor === undefined || Number.isNaN(Number(valor))) {
-    return "—";
-  }
-  return formatadorInteiro.format(Number(valor));
+  return ehNumeroValido(valor) ? formatadorInteiro.format(Number(valor)) : "—";
 }
 
 export function formatarDecimal(valor) {
-  if (valor === null || valor === undefined || Number.isNaN(Number(valor))) {
-    return "—";
-  }
-  return formatadorDecimal.format(Number(valor));
+  return ehNumeroValido(valor) ? formatadorDecimal.format(Number(valor)) : "—";
 }
 
 export function formatarPercentual(valor) {
-  if (valor === null || valor === undefined || Number.isNaN(Number(valor))) {
-    return "—";
-  }
-  return `${formatadorDecimal.format(Number(valor))}%`;
+  return ehNumeroValido(valor) ? `${formatadorDecimal.format(Number(valor))}%` : "—";
 }
 
 export function formatarHoras(valor) {
-  if (valor === null || valor === undefined || Number.isNaN(Number(valor))) {
-    return "—";
-  }
-  return `${formatadorDecimal.format(Number(valor))} h`;
+  return ehNumeroValido(valor) ? `${formatadorDecimal.format(Number(valor))} h` : "—";
 }
 
 export function formatarDataBr(isoDate) {

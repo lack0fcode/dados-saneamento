@@ -701,6 +701,20 @@ def test_kpi_queries_gerencial_filters_and_business_rules(db_settings: Settings)
             ("SRV-003", "Inspeção", 48, 0, None),
         ]
 
+        _, r02_cons = _executar_kpi_sql(
+            conn,
+            "02_tempo_medio_atendimento_servico.sql",
+            {"saneamento.incluir_consolidado": "true"},
+        )
+        assert r02_cons[-1] == ("consolidado", "Consolidado", 0, 3, Decimal("19.67"))
+
+        _, r02_cons_vazio = _executar_kpi_sql(
+            conn,
+            "02_tempo_medio_atendimento_servico.sql",
+            {"saneamento.incluir_consolidado": "true", "saneamento.bairro": "Norte"},
+        )
+        assert r02_cons_vazio[-1] == ("consolidado", "Consolidado", 0, 0, None)
+
         # 03: Backlog imune a Período; filtra por bairro, categoria e servico_id
         _, r03_periodo = _executar_kpi_sql(
             conn,

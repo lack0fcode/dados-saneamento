@@ -1,4 +1,4 @@
-import { formatarDataBr, formatarDecimal, formatarInteiro } from "./formatters.js";
+import { formatarDataBr, formatarInteiro, formatarPercentual } from "./formatters.js";
 import { criarControladorGerencial } from "./gerencial.js";
 
 const APP_TITLE_SUFFIX = "Central de Dados de Esgoto e Atendimento";
@@ -104,7 +104,7 @@ function renderizarStatus(status) {
     const dataBr = formatarDataBr(u.data_carga);
     const rej = formatarInteiro(u.total_rejeitados);
     const rec = formatarInteiro(u.total_recebidos);
-    const taxa = u.taxa_rejeicao_pct === null ? "—" : `${formatarDecimal(u.taxa_rejeicao_pct)}%`;
+    const taxa = formatarPercentual(u.taxa_rejeicao_pct);
 
     if (status.alerta_ultima_carga_falhou && status.ultima_carga_geral) {
       pill.dataset.estado = "alerta";
@@ -211,6 +211,9 @@ const abasCarregadas = new Set();
 
 const gerencialController = criarControladorGerencial({
   obterEstadoPronto: () => dadosProntos,
+  aoCarregarComSucesso: () => {
+    abasCarregadas.add("gerencial");
+  },
 });
 
 const loadersPorAba = {

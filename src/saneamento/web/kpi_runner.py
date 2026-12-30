@@ -17,6 +17,7 @@ PARAMETROS_KPI_CANONICOS: tuple[str, ...] = (
     "saneamento.fonte",
     "saneamento.motivo",
     "saneamento.data_referencia",
+    "saneamento.incluir_consolidado",
 )
 
 
