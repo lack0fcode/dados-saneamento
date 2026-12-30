@@ -29,4 +29,5 @@ JOIN quality.log_cargas_fontes AS f
     ON f.carga_id = u.carga_id
 WHERE (p.fonte IS NULL OR f.fonte = p.fonte)
 GROUP BY u.carga_id, GROUPING SETS ((f.fonte), ())
+HAVING COUNT(f.id) > 0
 ORDER BY GROUPING(f.fonte), MIN(f.id);

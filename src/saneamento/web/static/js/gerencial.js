@@ -20,6 +20,7 @@ import {
   definirOpcoesSelect,
   destruirGrafico,
   prepararCanvasGrafico,
+  validarPeriodo,
 } from "./ui.js";
 
 export function criarControladorGerencial({
@@ -135,10 +136,6 @@ export function criarControladorGerencial({
     }
   }
 
-  function atualizarMensagemErroApi(mensagem) {
-    atualizarMensagemErro("gerencial-erro-api", mensagem);
-  }
-
   function destruirTodosGraficos() {
     for (const chave of Array.from(graficos.keys())) {
       destruirGrafico(graficos, chave);
@@ -194,13 +191,6 @@ export function criarControladorGerencial({
     );
   }
 
-  function validarPeriodo(filtros) {
-    if (filtros.data_inicio && filtros.data_fim && filtros.data_inicio > filtros.data_fim) {
-      return "A data inicial deve ser menor ou igual à data final.";
-    }
-    return null;
-  }
-
   function aplicarFiltrosAtuais(candidatos) {
     const erroPeriodo = validarPeriodo(candidatos);
     if (erroPeriodo) {
@@ -232,12 +222,9 @@ export function criarControladorGerencial({
     aplicarFiltrosAtuais({ ...estadoFiltros, [campo]: proximo });
   }
 
-  function prepararCanvas(chave, canvasId, vazioId, semDados, mensagemVazio) {
-    return prepararCanvasGrafico(graficos, chave, canvasId, vazioId, semDados, mensagemVazio);
-  }
-
   function renderizarGraficoOsPrazo(serie) {
-    const ctxGrafico = prepararCanvas(
+    const ctxGrafico = prepararCanvasGrafico(
+      graficos,
       "os-prazo",
       "chart-gerencial-os-prazo",
       "vazio-gerencial-os-prazo",
@@ -331,7 +318,8 @@ export function criarControladorGerencial({
   }
 
   function renderizarGraficoTempoServico(serie) {
-    const ctxGrafico = prepararCanvas(
+    const ctxGrafico = prepararCanvasGrafico(
+      graficos,
       "tempo-servico",
       "chart-gerencial-tempo-servico",
       "vazio-gerencial-tempo-servico",
@@ -405,7 +393,8 @@ export function criarControladorGerencial({
   }
 
   function renderizarGraficoReclamacoesBairro(serie) {
-    const ctxGrafico = prepararCanvas(
+    const ctxGrafico = prepararCanvasGrafico(
+      graficos,
       "reclamacoes-bairro",
       "chart-gerencial-reclamacoes-bairro",
       "vazio-gerencial-reclamacoes-bairro",
@@ -479,7 +468,8 @@ export function criarControladorGerencial({
   }
 
   function renderizarGraficoBacklog(backlog) {
-    const ctxGrafico = prepararCanvas(
+    const ctxGrafico = prepararCanvasGrafico(
+      graficos,
       "backlog",
       "chart-gerencial-backlog",
       "vazio-gerencial-backlog",
@@ -631,7 +621,7 @@ export function criarControladorGerencial({
   function limparParaBaseIndisponivel() {
     sequenciaRequisicao += 1;
     destruirTodosGraficos();
-    atualizarMensagemErroApi("");
+    atualizarMensagemErro("gerencial-erro-api", "");
     const conteudo = document.getElementById("gerencial-conteudo");
     if (conteudo) {
       conteudo.hidden = true;
@@ -657,7 +647,7 @@ export function criarControladorGerencial({
       statusCarregamento.hidden = false;
       statusCarregamento.textContent = "Carregando indicadores gerenciais…";
     }
-    atualizarMensagemErroApi("");
+    atualizarMensagemErro("gerencial-erro-api", "");
 
     const query = montarQueryGerencial(estadoFiltros).toString();
     const url = query ? `/api/gerencial?${query}` : "/api/gerencial";
@@ -674,7 +664,8 @@ export function criarControladorGerencial({
         return false;
       }
       console.error("Falha ao carregar visão Gerencial:", err);
-      atualizarMensagemErroApi(
+      atualizarMensagemErro(
+        "gerencial-erro-api",
         'Não foi possível carregar os indicadores gerenciais. Clique em "Atualizar dados".',
       );
       if (statusCarregamento) {

@@ -1,8 +1,9 @@
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Literal
+from math import ceil
+from typing import Literal, TypeVar
 
 import psycopg
 
@@ -16,7 +17,10 @@ from saneamento.web.schemas import (
     ServicoFiltro,
     StatusCarga,
     StatusResponse,
+    TipoChamadoFiltro,
 )
+
+T = TypeVar("T")
 
 COMANDO_CARGA = "make run"
 
@@ -147,6 +151,41 @@ def as_status_carga(valor: object) -> StatusCarga:
     if texto == "falha":
         return "falha"
     raise ValueError(f"Status de carga inesperado: {texto}")
+
+
+def as_tipo_chamado(valor: object) -> TipoChamadoFiltro:
+    texto = str(valor).strip().lower()
+    if texto == "reclamação":
+        return "reclamação"
+    if texto == "solicitação":
+        return "solicitação"
+    if texto == "informação":
+        return "informação"
+    if texto == "todos":
+        return "todos"
+    raise ValueError(
+        "tipo_chamado inválido. Valores aceitos: reclamação, solicitação, informação, todos."
+    )
+
+
+def paginar_itens(
+    itens: Sequence[T],
+    *,
+    busca: str | None,
+    corresponde: Callable[[T, str], bool],
+    pagina: int,
+    tamanho_pagina: int,
+) -> tuple[list[T], int, int, int]:
+    """Filtra por busca textual (case-insensitive) e fatia a página solicitada."""
+    total_sem_busca = len(itens)
+    termo = None if busca is None else busca.lower()
+    filtrados = (
+        list(itens) if termo is None else [item for item in itens if corresponde(item, termo)]
+    )
+    total_itens = len(filtrados)
+    total_paginas = ceil(total_itens / tamanho_pagina) if total_itens > 0 else 0
+    inicio = (pagina - 1) * tamanho_pagina
+    return filtrados[inicio : inicio + tamanho_pagina], total_itens, total_sem_busca, total_paginas
 
 
 def as_optional_float(valor: object) -> float | None:

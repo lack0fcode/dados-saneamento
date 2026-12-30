@@ -990,6 +990,13 @@ def test_kpi_queries_qualidade_filters_and_business_rules(db_settings: Settings)
             (2, "consolidado", 20, 18, 2, Decimal("10.00")),
         ]
 
+        _, r07_inexistente = _executar_kpi_sql(
+            conn,
+            "07_taxa_rejeicao.sql",
+            {"saneamento.fonte": "inexistente"},
+        )
+        assert r07_inexistente == []
+
         # 10: fonte e motivo filtram quality.rejeitados da última carga sucesso (ignora carga 3)
         _, r10_fonte = _executar_kpi_sql(
             conn,

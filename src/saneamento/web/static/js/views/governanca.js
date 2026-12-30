@@ -11,6 +11,7 @@ import {
   atualizarMensagemErro,
   atualizarTexto,
   criarCelula,
+  criarCelulaBadge,
   definirOpcoesSelect,
 } from "../ui.js";
 
@@ -256,12 +257,12 @@ export function criarControladorGovernanca({ obterEstadoPronto, aoCarregarComSuc
         tr.appendChild(
           criarCelula("td", formatarInteiro(item.rejeitados), { className: "num-cell" }),
         );
-        const tdOk = document.createElement("td");
-        const badge = document.createElement("span");
-        badge.className = `badge ${item.invariante_ok ? "badge-ok" : "badge-err"}`;
-        badge.textContent = item.invariante_ok ? "OK" : "Divergente";
-        tdOk.appendChild(badge);
-        tr.appendChild(tdOk);
+        tr.appendChild(
+          criarCelulaBadge(
+            item.invariante_ok ? "OK" : "Divergente",
+            item.invariante_ok ? "badge-ok" : "badge-err",
+          ),
+        );
         return tr;
       });
       tbodyInv.replaceChildren(...linhas);

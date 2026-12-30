@@ -14,6 +14,7 @@ import {
   atualizarMensagemErro,
   atualizarTexto,
   criarCelula,
+  criarCelulaBadge,
   definirOpcoesSelect,
   destruirGrafico,
   prepararCanvasGrafico,
@@ -63,6 +64,15 @@ export function criarControladorQualidade({ obterEstadoPronto, aoCarregarComSuce
       nota.textContent = motivoAtivo
         ? `Motivo "${formatarMotivoRejeicao(filtros.motivo)}" filtra apenas os visuais de quality.rejeitados (gráfico e tabela).`
         : "O filtro de Motivo atua apenas sobre quality.rejeitados (gráfico por motivo e tabela detalhada).";
+    }
+
+    const fonteAtiva = Boolean(filtros.fonte);
+    const notaHist = document.getElementById("nota-qual-historico-fonte");
+    if (notaHist) {
+      notaHist.dataset.avisoAtivo = String(fonteAtiva);
+      notaHist.textContent = fonteAtiva
+        ? `Totais do histórico filtrados para a Fonte "${formatarFonte(filtros.fonte)}" (execuções com falha permanecem visíveis).`
+        : "Exibindo totais consolidados de todas as Fontes (execuções com falha são sempre preservadas).";
     }
   }
 
@@ -132,12 +142,9 @@ export function criarControladorQualidade({ obterEstadoPronto, aoCarregarComSuce
         criarCelula("td", formatarPercentual(item.taxa_rejeicao_pct), { className: "num-cell" }),
       );
       const ok = item.recebidos === item.aceitos + item.rejeitados;
-      const tdInv = document.createElement("td");
-      const badge = document.createElement("span");
-      badge.className = `badge ${ok ? "badge-ok" : "badge-err"}`;
-      badge.textContent = ok ? "OK" : "Divergente";
-      tdInv.appendChild(badge);
-      tr.appendChild(tdInv);
+      tr.appendChild(
+        criarCelulaBadge(ok ? "OK" : "Divergente", ok ? "badge-ok" : "badge-err"),
+      );
       return tr;
     });
     tbody.replaceChildren(...linhas);
@@ -249,18 +256,13 @@ export function criarControladorQualidade({ obterEstadoPronto, aoCarregarComSuce
       tr.appendChild(criarCelula("th", `#${item.carga_id}`, { scope: "row" }));
       tr.appendChild(criarCelula("td", formatarDataBr(item.data_carga)));
 
-      const tdStatus = document.createElement("td");
-      const badge = document.createElement("span");
       const classe =
         item.status === "sucesso"
           ? "badge-ok"
           : item.status === "falha"
             ? "badge-err"
             : "badge-warn";
-      badge.className = `badge ${classe}`;
-      badge.textContent = formatarStatusCarga(item.status);
-      tdStatus.appendChild(badge);
-      tr.appendChild(tdStatus);
+      tr.appendChild(criarCelulaBadge(formatarStatusCarga(item.status), classe));
 
       tr.appendChild(
         criarCelula("td", formatarDuracaoSegundos(item.duracao_segundos), { className: "num-cell" }),

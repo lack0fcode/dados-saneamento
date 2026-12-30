@@ -1,5 +1,4 @@
 from decimal import ROUND_HALF_UP, Decimal
-from math import ceil
 
 import psycopg
 
@@ -10,9 +9,11 @@ from saneamento.web.db import (
     as_date,
     as_int,
     as_optional_float,
+    as_tipo_chamado,
     buscar_ultima_carga_sucesso,
     classificar_erro_banco,
     open_reader_connection,
+    paginar_itens,
 )
 from saneamento.web.kpi_runner import configurar_parametros_kpi, executar_sql_kpi
 from saneamento.web.schemas import (
@@ -28,22 +29,8 @@ from saneamento.web.schemas import (
     OperacionalKpis,
     OperacionalResponse,
     OperacionalSeries,
-    TipoChamadoFiltro,
     VazamentosEntupimentosBairroItem,
 )
-
-
-def _as_tipo_chamado(valor: object) -> TipoChamadoFiltro:
-    texto = str(valor).strip().lower()
-    if texto == "reclamação":
-        return "reclamação"
-    if texto == "solicitação":
-        return "solicitação"
-    if texto == "informação":
-        return "informação"
-    if texto == "todos":
-        return "todos"
-    raise ValueError(f"Tipo de chamado inesperado: {texto}")
 
 
 def _operacional_indisponivel(
@@ -137,7 +124,7 @@ def obter_dados_operacional(
             precipitacao_mm=as_optional_float(row[2]),
             chuva_mm=as_optional_float(row[3]),
             horas_precipitacao=as_optional_float(row[4]),
-            tipo_filtro=_as_tipo_chamado(row[5]),
+            tipo_filtro=as_tipo_chamado(row[5]),
             qtd_chamados=as_int(row[6]),
         )
         for row in rows_09
@@ -167,22 +154,13 @@ def obter_dados_operacional(
         for row in rows_05
     ]
 
-    total_sem_busca = len(reincidencias_todas)
-    termo_busca = None if filtros.busca is None else filtros.busca.lower()
-    reincidencias_filtradas = (
-        reincidencias_todas
-        if termo_busca is None
-        else [
-            item
-            for item in reincidencias_todas
-            if _corresponde_busca_reincidencia(item, termo_busca)
-        ]
+    itens_pagina, total_itens, total_sem_busca, total_paginas = paginar_itens(
+        reincidencias_todas,
+        busca=filtros.busca,
+        corresponde=_corresponde_busca_reincidencia,
+        pagina=filtros.pagina,
+        tamanho_pagina=filtros.tamanho_pagina,
     )
-    total_itens = len(reincidencias_filtradas)
-    total_paginas = ceil(total_itens / filtros.tamanho_pagina) if total_itens > 0 else 0
-    inicio = (filtros.pagina - 1) * filtros.tamanho_pagina
-    fim = inicio + filtros.tamanho_pagina
-    itens_pagina = reincidencias_filtradas[inicio:fim]
 
     return OperacionalResponse(
         pronto=True,

@@ -171,6 +171,11 @@ def test_api_qualidade_filters_isolation_search_and_pagination(db_settings: Sett
         "taxa_rejeicao_pct": 10.0,
     }
     assert [m["fonte"] for m in r_fonte["taxa_rejeicao_por_fonte"]] == ["imoveis", "consolidado"]
+
+    r_inexistente = client.get("/api/qualidade?fonte=inexistente").json()
+    assert r_inexistente["taxa_rejeicao_por_fonte"] == []
+    assert r_inexistente["kpis"]["recebidos"] == 0
+    assert r_inexistente["kpis"]["taxa_rejeicao_pct"] is None
     assert [r["registro_identificador"] for r in r_fonte["rejeitados"]["itens"]] == ["IMV-X"]
     assert r_fonte["rejeitados_por_motivo"] == [
         {"motivo": "campo_obrigatorio", "quantidade": 1},
@@ -408,6 +413,7 @@ const inicial = {
   qtdRejeitados: elements["tbody-qual-rejeitados"]?.children?.length ?? 0,
   qtdHistorico: elements["tbody-qual-historico"]?.children?.length ?? 0,
   notaMotivoAtiva: elements["nota-qual-motivo-escopo"]?.dataset.avisoAtivo ?? "",
+  notaHistFonteAtiva: elements["nota-qual-historico-fonte"]?.dataset.avisoAtivo ?? "",
   chartsIds: charts.filter((c) => !c.ref.destroyed).map((c) => c.id),
 };
 
@@ -488,6 +494,7 @@ def test_frontend_qualidade_module_renders_real_payloads_and_adr0002_alert(
     assert inicial["qtdRejeitados"] == 2
     assert inicial["qtdHistorico"] == 3
     assert inicial["notaMotivoAtiva"] == "false"
+    assert inicial["notaHistFonteAtiva"] == "false"
     assert inicial["chartsIds"] == ["chart-qualidade-motivos"]
 
     apos_motivo = res["aposMotivo"]

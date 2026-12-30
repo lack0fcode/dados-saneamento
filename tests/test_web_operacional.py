@@ -419,6 +419,7 @@ const inicial = {
   chartsIds: charts.filter((c) => !c.ref.destroyed).map((c) => c.id),
   qtdLinhasTabela: elements["tbody-op-reincidencia"]?.children?.length ?? 0,
   notaChuvaBairro: elements["nota-op-chuva-bairro"]?.dataset.avisoAtivo ?? "",
+  notaPrecipBairro: elements["nota-op-precipitacao-bairro"]?.dataset.avisoAtivo ?? "",
   notaVazServico: elements["nota-op-vazamentos-servico"]?.dataset.avisoAtivo ?? "",
   notaChuvaServico: elements["nota-op-chuva-servico"]?.dataset.avisoAtivo ?? "",
 };
@@ -433,6 +434,7 @@ await flush();
 const aposFiltro = {
   urlAtual: windowObj.location.search,
   notaChuvaBairro: elements["nota-op-chuva-bairro"]?.dataset.avisoAtivo ?? "",
+  notaPrecipBairro: elements["nota-op-precipitacao-bairro"]?.dataset.avisoAtivo ?? "",
   notaVazServico: elements["nota-op-vazamentos-servico"]?.dataset.avisoAtivo ?? "",
   notaChuvaServico: elements["nota-op-chuva-servico"]?.dataset.avisoAtivo ?? "",
   ultimoFetchOp: fetchUrls.filter((u) => u.includes("/api/operacional")).at(-1) || "",
@@ -554,6 +556,7 @@ def test_frontend_operacional_module_renders_real_payloads_and_syncs_filters(
     assert "servico_id=SRV-002" in url_atual
     assert "tipo_chamado=" not in url_atual
     assert apos_filtro["notaChuvaBairro"] == "true"
+    assert apos_filtro["notaPrecipBairro"] == "true"
     assert apos_filtro["notaVazServico"] == "true"
     assert apos_filtro["notaChuvaServico"] == "true"
     assert apos_filtro["kpiReinc"] == "1"

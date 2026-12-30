@@ -1,5 +1,4 @@
 from collections import Counter
-from math import ceil
 
 import psycopg
 
@@ -17,6 +16,7 @@ from saneamento.web.db import (
     buscar_ultima_carga_sucesso,
     classificar_erro_banco,
     open_reader_connection,
+    paginar_itens,
 )
 from saneamento.web.kpi_runner import configurar_parametros_kpi, executar_sql_kpi
 from saneamento.web.schemas import (
@@ -152,22 +152,13 @@ def obter_dados_qualidade(
         )
     ]
 
-    total_sem_busca = len(rejeitados_todos)
-    termo_busca = None if filtros.busca is None else filtros.busca.lower()
-    rejeitados_filtrados = (
-        rejeitados_todos
-        if termo_busca is None
-        else [
-            item
-            for item in rejeitados_todos
-            if _corresponde_busca_rejeitado(item, termo_busca)
-        ]
+    itens_pagina, total_itens, total_sem_busca, total_paginas = paginar_itens(
+        rejeitados_todos,
+        busca=filtros.busca,
+        corresponde=_corresponde_busca_rejeitado,
+        pagina=filtros.pagina,
+        tamanho_pagina=filtros.tamanho_pagina,
     )
-    total_itens = len(rejeitados_filtrados)
-    total_paginas = ceil(total_itens / filtros.tamanho_pagina) if total_itens > 0 else 0
-    inicio = (filtros.pagina - 1) * filtros.tamanho_pagina
-    fim = inicio + filtros.tamanho_pagina
-    itens_pagina = rejeitados_filtrados[inicio:fim]
 
     historico_cargas = [
         HistoricoCargaItem(

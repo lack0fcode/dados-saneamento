@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from saneamento.config import WebSettings, load_web_settings
-from saneamento.web.db import obter_metadados_filtros, obter_status_cargas
+from saneamento.web.db import as_tipo_chamado, obter_metadados_filtros, obter_status_cargas
 from saneamento.web.gerencial import obter_dados_gerencial
 from saneamento.web.governanca import obter_dados_governanca
 from saneamento.web.operacional import obter_dados_operacional
@@ -44,21 +44,10 @@ def _validar_periodo(data_inicio: date | None, data_fim: date | None) -> None:
 
 
 def _normalizar_tipo_chamado(valor: str) -> TipoChamadoFiltro:
-    limpo = valor.strip().lower()
-    if limpo == "reclamação":
-        return "reclamação"
-    if limpo == "solicitação":
-        return "solicitação"
-    if limpo == "informação":
-        return "informação"
-    if limpo == "todos":
-        return "todos"
-    raise HTTPException(
-        status_code=422,
-        detail=(
-            "tipo_chamado inválido. Valores aceitos: reclamação, solicitação, informação, todos."
-        ),
-    )
+    try:
+        return as_tipo_chamado(valor)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 def create_app(settings: WebSettings | None = None) -> FastAPI:

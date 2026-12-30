@@ -15,6 +15,7 @@ from saneamento.web.db import (
 )
 from saneamento.web.kpi_runner import (
     carregar_sql_kpi,
+    configurar_parametros_kpi,
     executar_sql_kpi,
     listar_arquivos_sql_kpi,
 )
@@ -314,6 +315,7 @@ def _coletar_saude_dw(conn: psycopg.Connection[tuple[object, ...]]) -> SaudeDwBl
         ).fetchall()
     ]
 
+    configurar_parametros_kpi(conn, {})
     rows_07 = executar_sql_kpi(conn, "07_taxa_rejeicao.sql")
     invariantes = [
         InvarianteFonteItem(

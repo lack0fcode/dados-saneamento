@@ -105,6 +105,22 @@ export function criarCelula(tagName, texto, { scope = null, className = null } =
   return cell;
 }
 
+export function criarCelulaBadge(texto, classeBadge) {
+  const cell = document.createElement("td");
+  const badge = document.createElement("span");
+  badge.className = `badge ${classeBadge}`;
+  badge.textContent = texto;
+  cell.appendChild(badge);
+  return cell;
+}
+
+export function validarPeriodo(filtros) {
+  if (filtros.data_inicio && filtros.data_fim && filtros.data_inicio > filtros.data_fim) {
+    return "A data inicial deve ser menor ou igual à data final.";
+  }
+  return null;
+}
+
 export function renderizarPaginacao({
   infoId,
   prevId,

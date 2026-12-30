@@ -21,6 +21,7 @@ import {
   destruirGrafico,
   prepararCanvasGrafico,
   renderizarPaginacao,
+  validarPeriodo,
 } from "../ui.js";
 
 const TAMANHO_PAGINA_PADRAO = 20;
@@ -94,13 +95,6 @@ export function criarControladorOperacional({
     atualizarMensagemErro("operacional-erro-filtros", mensagem);
   }
 
-  function validarPeriodo(filtros) {
-    if (filtros.data_inicio && filtros.data_fim && filtros.data_inicio > filtros.data_fim) {
-      return "A data inicial deve ser menor ou igual à data final.";
-    }
-    return null;
-  }
-
   function atualizarAvisosEscopo(filtros) {
     const servicoAtivo = Boolean(filtros.servico_id);
     const bairroAtivo = Boolean(filtros.bairro);
@@ -111,6 +105,14 @@ export function criarControladorOperacional({
       notaVaz.textContent = servicoAtivo
         ? "Serviço ativo não altera Vazamentos e Entupimentos (fixo nesses dois Serviços)."
         : "Fixo nos Serviços Vazamento e Entupimento (ignora filtro de Serviço).";
+    }
+
+    const notaPrecipBairro = document.getElementById("nota-op-precipitacao-bairro");
+    if (notaPrecipBairro) {
+      notaPrecipBairro.dataset.avisoAtivo = String(bairroAtivo);
+      notaPrecipBairro.textContent = bairroAtivo
+        ? `Bairro "${filtros.bairro}" não recorta Precipitação (mm) — total permanece da cidade.`
+        : "Medição única da cidade (não recortada por Bairro).";
     }
 
     const notaChuvaBairro = document.getElementById("nota-op-chuva-bairro");
