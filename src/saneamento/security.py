@@ -50,7 +50,7 @@ def provisionar_pbi_reader(settings: Settings) -> None:
             )
         )
 
-        # Bloqueio total de staging e public (incluindo PUBLIC em staging)
+        # Bloqueio total de staging e public (incluindo PUBLIC)
         conn.execute(
             sql.SQL("REVOKE ALL ON SCHEMA staging FROM PUBLIC, {role}").format(role=role_id)
         )
@@ -87,9 +87,13 @@ def provisionar_pbi_reader(settings: Settings) -> None:
                 "REVOKE ALL ON FUNCTIONS FROM PUBLIC, {role}"
             ).format(role=role_id)
         )
-        conn.execute(sql.SQL("REVOKE ALL ON SCHEMA public FROM {role}").format(role=role_id))
         conn.execute(
-            sql.SQL("REVOKE ALL ON ALL TABLES IN SCHEMA public FROM {role}").format(role=role_id)
+            sql.SQL("REVOKE ALL ON SCHEMA public FROM PUBLIC, {role}").format(role=role_id)
+        )
+        conn.execute(
+            sql.SQL("REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC, {role}").format(
+                role=role_id
+            )
         )
 
         # Somente leitura em dw e quality (tabelas e views atuais e futuras; sem EXECUTE em funções)

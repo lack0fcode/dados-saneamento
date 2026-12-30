@@ -343,7 +343,16 @@ def test_index_and_static_assets_are_100_percent_offline() -> None:
     assert css_resp.status_code == 200
     assert "@layer" in css_resp.text
 
-    for modulo in ("app.js", "gerencial.js", "state.js", "formatters.js"):
+    for modulo in (
+        "app.js",
+        "gerencial.js",
+        "state.js",
+        "formatters.js",
+        "ui.js",
+        "views/operacional.js",
+        "views/qualidade.js",
+        "views/governanca.js",
+    ):
         mod_resp = client.get(f"/static/js/{modulo}")
         assert mod_resp.status_code == 200, f"Módulo ausente: /static/js/{modulo}"
 
@@ -375,8 +384,9 @@ def test_web_reader_connection_is_strictly_read_only_pbi_reader(db_settings: Set
 def test_web_backend_modules_have_no_forbidden_admin_or_staging_references() -> None:
     py_files = sorted(WEB_SRC_DIR.glob("*.py"))
     assert len(py_files) >= 4
-    padroes_proibidos = (
-        r"\bstaging\b",
+    padroes_sempre_proibidos = (
+        r"\bstaging\.",
+        r"\b(?:from|join|into|update|table)\s+staging\b",
         r"raw/",
         r"\bpostgres_user\b",
         r"\bpostgres_password\b",
@@ -385,9 +395,13 @@ def test_web_backend_modules_have_no_forbidden_admin_or_staging_references() -> 
     )
     for path in py_files:
         conteudo = path.read_text(encoding="utf-8")
-        for padrao in padroes_proibidos:
+        for padrao in padroes_sempre_proibidos:
             assert re.search(padrao, conteudo, flags=re.IGNORECASE) is None, (
                 f"Referência proibida ({padrao}) encontrada em {path}"
+            )
+        if path.name != "governanca.py":
+            assert re.search(r"\bstaging\b", conteudo, flags=re.IGNORECASE) is None, (
+                f"Referência proibida (staging) encontrada em {path}"
             )
 
 

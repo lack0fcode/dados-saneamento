@@ -837,22 +837,181 @@
           aria-labelledby="tab-governanca"
           hidden="until-found"
         >
-          <div class="panel-body">
-            <div class="panel-card">
-              <h2>Verificação &amp; Governança</h2>
-              <p class="panel-lead">
-                Comprovação ao vivo da fronteira LGPD via <code>pbi_reader</code>, saúde do modelo
-                estrela, evidência técnica de Faturas e acesso às 11 consultas em <code>sql/kpis/</code>.
-              </p>
-              <ul class="scope-list">
-                <li>Auditoria LGPD ao vivo: somente leitura em <code>dw</code>/<code>quality</code> e ausência de dados pessoais</li>
-                <li>Contagens de tabelas, intervalo de datas, status cadastral de Imóveis e catálogo de Serviços</li>
-                <li>Evidência técnica ERP (<code>dw.fato_fatura</code>) separada dos KPIs gerenciais do PRD</li>
-                <li>Inspeção e cópia rápida das 11 consultas oficiais de conferência SQL</li>
-              </ul>
-              <p class="panel-footnote">
-                Conectado exclusivamente com credencial somente leitura sobre os schemas <code>dw</code> e <code>quality</code>.
-              </p>
+          <div class="panel-body view-panel">
+            <p id="governanca-status-carregamento" class="view-status" role="status" aria-live="polite" hidden></p>
+            <p id="governanca-erro-api" class="banner banner-warning" role="alert" hidden></p>
+
+            <div id="governanca-conteudo" class="view-content" hidden>
+              <section class="panel-card" aria-labelledby="titulo-gov-lgpd">
+                <div class="section-header">
+                  <div>
+                    <h2 id="titulo-gov-lgpd">1. Auditoria LGPD ao vivo (catálogo do PostgreSQL)</h2>
+                    <p class="chart-subtitle">
+                      Executada como <code>pbi_reader</code> via catálogo (<code>has_schema_privilege</code>,
+                      <code>has_table_privilege</code>, <code>pg_roles</code>, <code>pg_has_role</code> e
+                      <code>information_schema.columns</code>) sem disparar erros de permissão no log.
+                    </p>
+                  </div>
+                  <span id="gov-lgpd-resumo" class="badge">—</span>
+                </div>
+                <ul id="lista-gov-lgpd" class="audit-list"></ul>
+              </section>
+
+              <section class="panel-card" aria-labelledby="titulo-gov-saude">
+                <div class="section-header">
+                  <div>
+                    <h2 id="titulo-gov-saude">2. Saúde do modelo estrela e invariantes</h2>
+                    <p class="chart-subtitle">
+                      Contagens das tabelas em <code>dw</code> e <code>quality</code>, cobertura temporal,
+                      distribuição de Imóveis, catálogo de Serviços e soma por Fonte.
+                    </p>
+                  </div>
+                  <span id="gov-invariantes-badge" class="badge">—</span>
+                </div>
+
+                <div class="kpi-grid">
+                  <article class="kpi-card">
+                    <h3 class="kpi-label">Cobertura de <code>dim_data</code></h3>
+                    <p id="gov-dim-data-intervalo" class="kpi-detail-lg">—</p>
+                    <p id="gov-dim-data-detalhe" class="kpi-anchor">—</p>
+                  </article>
+                  <article class="kpi-card">
+                    <h3 class="kpi-label">Distribuição de Imóveis</h3>
+                    <p id="gov-imoveis-status" class="kpi-detail-lg">—</p>
+                    <p class="kpi-anchor">Inativos preservam histórico fora do denominador de KPI 5.</p>
+                  </article>
+                </div>
+
+                <div class="charts-grid">
+                  <div
+                    tabindex="0"
+                    role="region"
+                    aria-label="Contagens de registros por tabela"
+                    class="table-wrapper"
+                  >
+                    <table class="data-table table-compact">
+                      <thead>
+                        <tr>
+                          <th scope="col">Tabela</th>
+                          <th scope="col" class="num-col">Registros</th>
+                        </tr>
+                      </thead>
+                      <tbody id="tbody-gov-tabelas"></tbody>
+                    </table>
+                  </div>
+
+                  <div
+                    tabindex="0"
+                    role="region"
+                    aria-label="Catálogo de Serviços e prazos padrão"
+                    class="table-wrapper"
+                  >
+                    <table class="data-table table-compact">
+                      <thead>
+                        <tr>
+                          <th scope="col">Código</th>
+                          <th scope="col">Serviço</th>
+                          <th scope="col" class="num-col">Prazo padrão</th>
+                        </tr>
+                      </thead>
+                      <tbody id="tbody-gov-servicos"></tbody>
+                    </table>
+                  </div>
+                </div>
+
+                <div
+                  tabindex="0"
+                  role="region"
+                  aria-label="Conferência da invariante recebidos igual a aceitos mais rejeitados"
+                  class="table-wrapper"
+                >
+                  <table class="data-table table-invariantes">
+                    <thead>
+                      <tr>
+                        <th scope="col">Fonte</th>
+                        <th scope="col" class="num-col">Recebidos</th>
+                        <th scope="col" class="num-col">Aceitos</th>
+                        <th scope="col" class="num-col">Rejeitados</th>
+                        <th scope="col">recebidos = aceitos + rejeitados</th>
+                      </tr>
+                    </thead>
+                    <tbody id="tbody-gov-invariantes"></tbody>
+                  </table>
+                </div>
+              </section>
+
+              <section class="panel-card" aria-labelledby="titulo-gov-faturas">
+                <div class="section-header">
+                  <div>
+                    <h2 id="titulo-gov-faturas">3. Evidência técnica ERP — Faturas (<code>dw.fato_fatura</code>)</h2>
+                  </div>
+                  <span class="badge badge-warn">Fora dos KPIs gerenciais do PRD</span>
+                </div>
+                <p id="gov-faturas-aviso" class="isolation-note">
+                  Evidência técnica de integração do ERP (dw.fato_fatura). Conforme o PRD, Faturas não compõem KPI gerencial no dashboard.
+                </p>
+
+                <div class="kpi-grid">
+                  <article class="kpi-card">
+                    <h3 class="kpi-label">Total de Faturas</h3>
+                    <p id="kpi-gov-faturas-total" class="kpi-value">—</p>
+                  </article>
+                  <article class="kpi-card">
+                    <h3 class="kpi-label">Cobertura mensal</h3>
+                    <p id="kpi-gov-faturas-cobertura" class="kpi-detail-lg">—</p>
+                  </article>
+                </div>
+
+                <div
+                  tabindex="0"
+                  role="region"
+                  aria-label="Distribuição de Faturas por status de pagamento"
+                  class="table-wrapper"
+                >
+                  <table class="data-table table-faturas">
+                    <thead>
+                      <tr>
+                        <th scope="col">Status de pagamento</th>
+                        <th scope="col" class="num-col">Quantidade</th>
+                        <th scope="col" class="num-col">Volume faturado</th>
+                        <th scope="col" class="num-col">Valor total</th>
+                      </tr>
+                    </thead>
+                    <tbody id="tbody-gov-faturas-status"></tbody>
+                  </table>
+                </div>
+              </section>
+
+              <section class="panel-card" aria-labelledby="titulo-gov-sql">
+                <div>
+                  <h2 id="titulo-gov-sql">4. Conferência SQL (<code>sql/kpis/</code>)</h2>
+                  <p class="chart-subtitle">
+                    Exatamente as mesmas 11 consultas oficiais executadas pelo app web (ADR 0004) e compatíveis com <code>psql</code>.
+                  </p>
+                </div>
+
+                <div class="sql-toolbar">
+                  <div class="filter-group sql-select-group">
+                    <label for="select-gov-sql">Arquivo SQL oficial</label>
+                    <select id="select-gov-sql" name="arquivo_sql"></select>
+                  </div>
+                  <div class="copy-control">
+                    <button
+                      type="button"
+                      id="btn-governanca-copiar-sql"
+                      class="btn-secondary copy-button"
+                      command="--copy"
+                      commandfor="governanca-sql-codigo"
+                    >
+                      Copiar SQL
+                    </button>
+                    <span id="governanca-copy-status" class="copy-tip" role="status"></span>
+                  </div>
+                </div>
+
+                <p id="gov-sql-titulo" class="chart-subtitle">—</p>
+                <pre tabindex="0" class="sql-viewer"><code id="governanca-sql-codigo"></code></pre>
+              </section>
             </div>
           </div>
         </section>

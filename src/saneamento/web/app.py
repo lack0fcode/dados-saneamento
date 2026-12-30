@@ -9,6 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from saneamento.config import WebSettings, load_web_settings
 from saneamento.web.db import obter_metadados_filtros, obter_status_cargas
 from saneamento.web.gerencial import obter_dados_gerencial
+from saneamento.web.governanca import obter_dados_governanca
 from saneamento.web.operacional import obter_dados_operacional
 from saneamento.web.qualidade import obter_dados_qualidade
 from saneamento.web.schemas import (
@@ -17,6 +18,7 @@ from saneamento.web.schemas import (
     FiltrosQualidadeAplicados,
     FiltrosResponse,
     GerencialResponse,
+    GovernancaResponse,
     OperacionalResponse,
     QualidadeResponse,
     StatusResponse,
@@ -143,5 +145,9 @@ def create_app(settings: WebSettings | None = None) -> FastAPI:
             tamanho_pagina=tamanho_pagina,
         )
         return obter_dados_qualidade(web_settings, filtros_aplicados)
+
+    @app.get("/api/governanca", response_model=GovernancaResponse)
+    def governanca() -> GovernancaResponse:
+        return obter_dados_governanca(web_settings)
 
     return app

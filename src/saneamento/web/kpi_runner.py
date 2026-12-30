@@ -21,6 +21,11 @@ PARAMETROS_KPI_CANONICOS: tuple[str, ...] = (
 )
 
 
+def listar_arquivos_sql_kpi() -> tuple[str, ...]:
+    """Lista em ordem os arquivos oficiais em sql/kpis/."""
+    return tuple(sorted(path.name for path in KPI_SQL_DIR.glob("*.sql")))
+
+
 @lru_cache(maxsize=16)
 def carregar_sql_kpi(nome_arquivo: str) -> str:
     """Carrega o conteúdo de uma consulta oficial em sql/kpis/."""

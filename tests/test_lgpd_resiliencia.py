@@ -113,6 +113,17 @@ def test_pbi_reader_can_select_dw_and_quality_but_cannot_write_or_access_staging
         ).fetchone()
         assert role_flags == (False, False, False)
 
+        schema_privs = reader_conn.execute(
+            """
+            SELECT
+                has_schema_privilege(current_user, 'staging', 'USAGE'),
+                has_schema_privilege(current_user, 'staging', 'CREATE'),
+                has_schema_privilege(current_user, 'public', 'USAGE'),
+                has_schema_privilege(current_user, 'public', 'CREATE')
+            """
+        ).fetchone()
+        assert schema_privs == (False, False, False, False)
+
         has_read_server_files = reader_conn.execute(
             "SELECT pg_has_role(current_user, 'pg_read_server_files', 'MEMBER')"
         ).fetchone()

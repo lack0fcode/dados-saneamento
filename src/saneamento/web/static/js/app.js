@@ -246,6 +246,15 @@ const factoriesLazy = {
       },
     });
   },
+  governanca: async () => {
+    const mod = await import("./views/governanca.js");
+    return mod.criarControladorGovernanca({
+      obterEstadoPronto: () => dadosProntos,
+      aoCarregarComSucesso: () => {
+        abasCarregadas.add("governanca");
+      },
+    });
+  },
 };
 
 async function obterControladorLazy(abaId) {

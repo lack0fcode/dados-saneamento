@@ -317,3 +317,81 @@ class QualidadeResponse(RespostaBase):
     rejeitados_por_motivo: list[RejeitadosPorMotivoItem]
     rejeitados: RegistrosRejeitadosPaginado
     historico_cargas: list[HistoricoCargaItem]
+
+
+class CheckAuditoriaLgpd(BaseModel):
+    codigo: str
+    titulo: str
+    aprovado: bool
+    detalhe: str
+
+
+class AuditoriaLgpdBloco(BaseModel):
+    usuario_conectado: str
+    todas_aprovadas: bool
+    checks: list[CheckAuditoriaLgpd]
+
+
+class ContagemTabelaItem(BaseModel):
+    schema_nome: str
+    tabela: str
+    registros: int
+
+
+class IntervaloDimData(BaseModel):
+    data_min: date | None
+    data_max: date | None
+    total_dias: int
+    total_meses: int
+
+
+class DistribuicaoStatusImovel(BaseModel):
+    status: str
+    quantidade: int
+
+
+class InvarianteFonteItem(BaseModel):
+    fonte: str
+    recebidos: int
+    aceitos: int
+    rejeitados: int
+    invariante_ok: bool
+
+
+class SaudeDwBloco(BaseModel):
+    contagens_tabelas: list[ContagemTabelaItem]
+    dim_data: IntervaloDimData
+    distribuicao_imoveis: list[DistribuicaoStatusImovel]
+    servicos: list[ServicoFiltro]
+    invariantes_fontes: list[InvarianteFonteItem]
+    todas_invariantes_ok: bool
+
+
+class FaturaPorStatusItem(BaseModel):
+    status_pagamento: str
+    quantidade: int
+    volume_total_m3: float
+    valor_total: float
+
+
+class EvidenciaFaturasBloco(BaseModel):
+    fora_dos_kpis_prd: bool
+    aviso: str
+    total_faturas: int
+    mes_min: date | None
+    mes_max: date | None
+    meses_cobertos: int
+    por_status_pagamento: list[FaturaPorStatusItem]
+
+
+class ConsultaSqlKpiItem(BaseModel):
+    arquivo: str
+    titulo: str
+    sql: str
+
+
+class GovernancaResponse(RespostaBase):
+    auditoria_lgpd: AuditoriaLgpdBloco | None
+    saude_dw: SaudeDwBloco | None
+    evidencia_faturas: EvidenciaFaturasBloco | None
+    consultas_sql: list[ConsultaSqlKpiItem]
